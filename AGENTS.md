@@ -156,7 +156,7 @@
 DSH_HOME=<repo>/.dev/home dsh --profile <app> --patch ./probe.patch.yml "noop"
 ```
 
-- `headless` 应用会执行一次模型步，可在 `agent/pre-step` 读取 `ctx.tools.definitions()`；
+- `headless` 应用会执行一次模型步，可在 `agent/pre-step` 读取 `ctx.tools.getAll()`（旧版为 `ctx.tools.definitions()`）；
 - `web` 应用可加 `--no-open --port 0`（OS 分配空闲端口、不打开浏览器），**绝不占用 3080**；
 - 首次运行会因缺少凭据报 `MISSING_CREDENTIAL`——只有在需要真的调用模型时才需要凭据，插件注册阶段不受影响。
 
@@ -191,6 +191,7 @@ exec bash "$PLUGIN_DIR/../scripts/dev.sh" "$PLUGIN_DIR" "${args[@]}"
 |---|---|---|
 | `omni-article-markdown-plugin/` | 把墨探 `mdcli` 封装成 `md_article` 原生工具 | 见 `omni-article-markdown-plugin/AGENTS.md` |
 | `dsh-zhihu-global-search/` | 知乎开放平台全网搜索 → `zhihu_global_search` 工具 + 设置页录入 Access Secret（凭据存储） | 见 `dsh-zhihu-global-search/AGENTS.md` |
+| `dsh-github-app/` | GitHub App 安装令牌管理 → `github_app_token` / `github_app_status` / `github_app_exec` 工具 + Settings → GitHub App 设置页（插件自有存储，私钥只存路径） | 见 `dsh-github-app/AGENTS.md` |
 | `scripts/` | 仓库级共享自测脚本（`dev.sh`），被每个插件的薄壳调用 | — |
 
 新增插件时，请在上表登记，并在插件目录内提供自己的 `AGENTS.md`（写项目独有的目录结构、脚本入口、领域约束），通用规则不要复制过去。

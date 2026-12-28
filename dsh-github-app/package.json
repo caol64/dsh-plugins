@@ -1,0 +1,98 @@
+{
+  "name": "dsh-github-app",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness plugin that issues scoped, short-lived GitHub App installation tokens, caches them in its own store, runs gh/git commands with a token injected, and provides a GitHub App settings page.",
+  "type": "module",
+  "main": "index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "client.js",
+    "src",
+    "locale/*.json",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "icon": "icon.svg",
+  "engines": {
+    "node": ">=22.19.0",
+    "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "plugin",
+    "github-app",
+    "github",
+    "installation-token"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/caol64/dsh-plugins.git",
+    "directory": "dsh-github-app"
+  },
+  "homepage": "https://github.com/caol64/dsh-plugins/tree/main/dsh-github-app#readme",
+  "bugs": {
+    "url": "https://github.com/caol64/dsh-plugins/issues"
+  },
+  "scripts": {
+    "test": "T=$(mktemp -d); trap 'rm -rf \"$T\"' EXIT; HOME=\"$T\" DSH_HOME=\"$T/dsh\" node --test \"test/*.test.mjs\"",
+    "check": "bash scripts/dev.sh check",
+    "check:installed": "bash scripts/dev.sh check --with-installed",
+    "dev:boot": "bash scripts/dev.sh boot",
+    "dev:dump": "bash scripts/dev.sh dump",
+    "clean": "bash scripts/dev.sh clean",
+    "pack:tarball": "pnpm pack --pack-destination .dist"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
+    "tools": [
+      "github_app_exec"
+    ]
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.2.0",
+    "@deepseek-ai/dsh-agent": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "^3.20.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-agent": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.21.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

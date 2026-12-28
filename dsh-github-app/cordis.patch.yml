@@ -1,0 +1,28 @@
+# Bundle patch layer for dsh-github-app.
+#
+# The row loads this package into the host. It registers the native tool
+# `github_app_exec` and, on the web carrier, the settings page under
+# Settings → GitHub App (configuration plus cached-token summary).
+#
+# App settings (App ID, Installation ID, private key PATH, API base) live in
+# this plugin's own store:
+#
+#   <DSH_HOME>/storages/dsh-github-app/config.json   (dir 0700, file 0600)
+#
+# They are edited from Settings → GitHub App, never in this patch. The private
+# key itself stays at the path you configure; only the path is stored.
+#
+# Every key has a default and can be omitted. Override values in the profile's
+# own patch file (`~/.dsh/profiles/web/cordis.patch.yml`) with a row targeting
+# `id: github-app` and listing ONLY the keys to change:
+#
+#   - id: github-app
+#     config:
+#       storeDir: /absolute/path/to/store
+#       execTimeoutMs: 120000   # github_app_exec command timeout in ms
+#
+# The config object is replaced, not merged: a partial row resets all omitted
+# keys to their defaults.
+- insert:
+    - id: github-app
+      name: dsh-github-app

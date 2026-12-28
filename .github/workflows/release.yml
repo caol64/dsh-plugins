@@ -52,6 +52,21 @@ jobs:
           echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
           echo "plugins: $plugins"
 
+          # Every plugin sharing a version shares one `v<version>` release, so a
+          # single matrix job cannot know the full install list on its own. Emit
+          # the tag -> members map here, where every plugin is already known.
+          releases="$(node -e '
+            const list = JSON.parse(process.argv[1]);
+            const byTag = {};
+            for (const plugin of list) {
+              const tag = `v${plugin.version}`;
+              (byTag[tag] ??= []).push(plugin);
+            }
+            process.stdout.write(JSON.stringify(byTag));
+          ' "$plugins")"
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
+          echo "releases: $releases"
+
   build:
     needs: discover
     if: needs.discover.outputs.plugins != '[]'
@@ -100,19 +115,42 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ matrix.plugin.version }}
           TARBALL: ${{ steps.pack.outputs.file }}
+          # tag -> every plugin shipped under it (version numbers may collide).
+          RELEASES: ${{ needs.discover.outputs.releases }}
+          PACKED: ${{ steps.pack.outputs.name }}
         run: |
           set -euo pipefail
+
+          # One install line per plugin sharing this tag. `PACKED` is listed too,
+          # so a release created by an older workflow version still lists the
+          # asset this job just uploaded.
+          notes="$(node -e '
+            const releases = JSON.parse(process.env.RELEASES || "{}");
+            const tag = process.env.TAG;
+            const repo = process.env.GITHUB_REPOSITORY;
+            const packed = process.env.PACKED;
+            const members = releases[tag] ?? [];
+            const names = members.map((plugin) => `${plugin.name}-${plugin.version}.tgz`);
+            if (packed && !names.includes(packed)) names.push(packed);
+            const lines = names.map(
+              (name) => `dsh plugin --profile web add "https://github.com/${repo}/releases/download/${tag}/${name}"`,
+            );
+            const intro = names.length > 1
+              ? `Release ${tag}. This release ships ${names.length} plugins; install each one you need:`
+              : `Release ${tag}. Install:`;
+            process.stdout.write(`${intro}\n\n\`\`\`bash\n${lines.join("\n")}\n\`\`\`\n`);
+          ')"
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$TARBALL" --clobber
+            # Refresh the body so an existing release also gains the other
+            # plugins install lines (idempotent: same input, same notes).
+            gh release edit "$TAG" --notes "$notes"
           else
             gh release create "$TAG" "$TARBALL" \
               --target "$GITHUB_SHA" \
               --title "$TAG" \
-              --notes "Release $TAG. Install:
-
-          \`\`\`bash
-          dsh plugin --profile web add \"https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$TARBALL")\"
-          \`\`\`"
+              --notes "$notes"
           fi
 
       - uses: actions/upload-artifact@v4

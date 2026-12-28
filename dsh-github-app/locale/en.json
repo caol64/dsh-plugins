@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GitHub App tokens",
+    "description": "Issues short-lived, repository- and permission-scoped GitHub App installation tokens and runs gh / git commands with a token injected; settings stay in the plugin's own directory and only the private key path is stored."
+  }
+}
