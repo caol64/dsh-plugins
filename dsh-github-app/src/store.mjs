@@ -7,7 +7,7 @@
  * package:
  *
  *     <DSH_HOME>/storages/dsh-github-app/
- *       config.json              (0600)  App ID, Installation ID, App name, private key path, API base, optional Git identity
+ *       config.json              (0600)  App ID, Installation ID, private key path, API base, optional Git identity
  *       tokens/token-<hash>.json (0600, dir 0700)  short-lived installation tokens
  *
  * The private key itself is NOT stored here — `config.json` contains only its
@@ -65,7 +65,7 @@ export function resolveStoreDir({ dir = "", env = process.env } = {}) {
  * @returns {{
  *   directory: string, configFile: string, tokensDir: string,
  *   readConfig: () => Promise<{ appId: string, installationId: string, privateKeyPath: string, apiBase: string,
- *     appName: string, gitUserName: string, gitUserEmail: string } | undefined>,
+ *     gitUserName: string, gitUserEmail: string } | undefined>,
  *   writeConfig: (config: object) => Promise<void>,
  *   clear: () => Promise<void>,
  *   describe: () => Promise<{ configured: boolean, writable: boolean, location: string, config?: object, failed?: boolean, error?: string }>

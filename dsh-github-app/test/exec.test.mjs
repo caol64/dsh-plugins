@@ -63,13 +63,31 @@ test("buildChildEnv injects token credentials, overrides credential helpers and 
             token: "t",
             tokenFile: "/t",
             askpass: "/a",
-            identity: { name: "my-app[bot]", email: "123+my-app[bot]@users.noreply.github.com" },
+            identity: { name: "Lei", email: "lei@example.com" },
         },
     );
-    assert.equal(identified.GIT_AUTHOR_NAME, "my-app[bot]");
-    assert.equal(identified.GIT_AUTHOR_EMAIL, "123+my-app[bot]@users.noreply.github.com");
-    assert.equal(identified.GIT_COMMITTER_NAME, "my-app[bot]");
-    assert.equal(identified.GIT_COMMITTER_EMAIL, "123+my-app[bot]@users.noreply.github.com");
+    assert.equal(identified.GIT_AUTHOR_NAME, "Lei");
+    assert.equal(identified.GIT_AUTHOR_EMAIL, "lei@example.com");
+    assert.equal(identified.GIT_COMMITTER_NAME, "Lei");
+    assert.equal(identified.GIT_COMMITTER_EMAIL, "lei@example.com");
+
+    const nameOnly = buildChildEnv(
+        {},
+        { token: "t", tokenFile: "/t", askpass: "/a", identity: { name: "Lei" } },
+    );
+    assert.equal(nameOnly.GIT_AUTHOR_NAME, "Lei");
+    assert.equal(nameOnly.GIT_COMMITTER_NAME, "Lei");
+    assert.equal(nameOnly.GIT_AUTHOR_EMAIL, undefined);
+    assert.equal(nameOnly.GIT_COMMITTER_EMAIL, undefined);
+
+    const emailOnly = buildChildEnv(
+        {},
+        { token: "t", tokenFile: "/t", askpass: "/a", identity: { email: "lei@example.com" } },
+    );
+    assert.equal(emailOnly.GIT_AUTHOR_EMAIL, "lei@example.com");
+    assert.equal(emailOnly.GIT_COMMITTER_EMAIL, "lei@example.com");
+    assert.equal(emailOnly.GIT_AUTHOR_NAME, undefined);
+    assert.equal(emailOnly.GIT_COMMITTER_NAME, undefined);
 
     const inherited = buildChildEnv(
         { GIT_AUTHOR_NAME: "local-name" },
@@ -340,6 +358,55 @@ test("runWithToken returns a -m hint when git needs a message and cannot open an
     assert.match(result.stderr, /empty commit message|editor/iu);
     assert.match(result.stderr, /提示：Git 需要 commit\/tag 消息/u);
     assert.match(result.stderr, /-m <message>/u);
+});
+
+test("runWithToken leaves missing identity fields to git.config", { timeout: 10_000 }, async (t) => {
+    const dir = await makeTempDir(t);
+    const manager = tokenManager();
+    const env = {
+        PATH: process.env.PATH,
+        HOME: dir,
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_CONFIG_SYSTEM: "/dev/null",
+    };
+    const run = (command, extra = {}) =>
+        runWithToken({
+            command,
+            cwd: dir,
+            appConfig: { apiBase: "https://api.github.com" },
+            scope: {},
+            tokenManager: manager,
+            env,
+            ...extra,
+        });
+    const logIdentity = async () => {
+        const result = await run(["git", "log", "-1", "--format=%an%n%ae%n%cn%n%ce"]);
+        assert.equal(result.exit_code, 0, result.stderr);
+        return result.stdout.trim().split(/\r?\n/u);
+    };
+    let result = await run(["git", "init", "-q"]);
+    assert.equal(result.exit_code, 0, result.stderr);
+    assert.equal((await run(["git", "config", "user.name", "Local Name"])).exit_code, 0);
+    assert.equal((await run(["git", "config", "user.email", "local@example.com"])).exit_code, 0);
+    result = await run(["git", "commit", "--allow-empty", "-m", "local"]);
+    assert.equal(result.exit_code, 0, result.stderr);
+    assert.deepEqual(await logIdentity(), [
+        "Local Name",
+        "local@example.com",
+        "Local Name",
+        "local@example.com",
+    ]);
+
+    result = await run(["git", "commit", "--allow-empty", "-m", "name-only"], {
+        gitIdentity: { name: "Override Name" },
+    });
+    assert.equal(result.exit_code, 0, result.stderr);
+    assert.deepEqual(await logIdentity(), [
+        "Override Name",
+        "local@example.com",
+        "Override Name",
+        "local@example.com",
+    ]);
 });
 
 test("runWithToken times out even when a detached grandchild keeps stdout/stderr open", { timeout: 10_000 }, async (t) => {

@@ -103,11 +103,10 @@ test("github_app_exec uses the stored settings and injects the token into the ch
     await store.writeConfig({
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
         apiBase: "https://api.github.com",
-        gitUserName: "my-app[bot]",
-        gitUserEmail: "123+my-app[bot]@users.noreply.github.com",
+        gitUserName: "Lei",
+        gitUserEmail: "lei@example.com",
     });
     const tools = [];
     const { ctx } = fakeContext({ tools });
@@ -151,10 +150,10 @@ test("github_app_exec uses the stored settings and injects the token into the ch
         assert.equal(value.exit_code, 0);
         assert.deepEqual(JSON.parse(value.stdout), {
             token: "tok-from-plugin",
-            author: "my-app[bot]",
-            email: "123+my-app[bot]@users.noreply.github.com",
-            committer: "my-app[bot]",
-            committerEmail: "123+my-app[bot]@users.noreply.github.com",
+            author: "Lei",
+            email: "lei@example.com",
+            committer: "Lei",
+            committerEmail: "lei@example.com",
         });
         assert.equal(requestedUrl, "https://api.github.com/app/installations/2/access_tokens");
     } finally {
@@ -200,77 +199,5 @@ test("apply sweeps expired token cache files on startup", async (t) => {
             if (typeof dispose === "function") dispose();
             else if (dispose && typeof dispose.dispose === "function") dispose.dispose();
         }
-    }
-});
-
-test("github_app_exec derives the App bot identity when git identity is left blank", async (t) => {
-    const dir = await makeTempDir(t);
-    const key = await makeKey(t, dir);
-    const store = createStore({ dir: path.join(dir, "store") });
-    await store.writeConfig({
-        appId: "1",
-        installationId: "2",
-        appName: "my-app",
-        privateKeyPath: key.privatePath,
-        apiBase: "https://api.github.com",
-    });
-    const tools = [];
-    const { ctx } = fakeContext({ tools });
-    const originalFetch = globalThis.fetch;
-    const calls = [];
-    globalThis.fetch = async (url) => {
-        const target = String(url);
-        calls.push(target);
-        if (target.includes("/users/")) {
-            return {
-                ok: true,
-                status: 200,
-                async text() {
-                    return JSON.stringify({ id: 555, login: "my-app[bot]" });
-                },
-            };
-        }
-        return {
-            ok: true,
-            status: 201,
-            async text() {
-                return JSON.stringify({
-                    token: "tok-auto",
-                    expires_at: "2099-01-01T00:00:00Z",
-                    permissions: { contents: "read" },
-                    repository_selection: "all",
-                });
-            },
-        };
-    };
-    const script = `
-        process.stdout.write(JSON.stringify({
-            author: process.env.GIT_AUTHOR_NAME,
-            email: process.env.GIT_AUTHOR_EMAIL,
-            committer: process.env.GIT_COMMITTER_NAME,
-            committerEmail: process.env.GIT_COMMITTER_EMAIL,
-        }));
-    `;
-    try {
-        plugin.apply(ctx, { storeDir: store.directory });
-        const tool = tools.find((entry) => entry.name === "github_app_exec");
-        const args = { command: [process.execPath, "-e", script] };
-        const first = await tool.execute(args, {});
-        assert.equal(first.exit_code, 0);
-        assert.deepEqual(JSON.parse(first.stdout), {
-            author: "my-app[bot]",
-            email: "555+my-app[bot]@users.noreply.github.com",
-            committer: "my-app[bot]",
-            committerEmail: "555+my-app[bot]@users.noreply.github.com",
-        });
-        assert.equal(calls.includes("https://api.github.com/users/my-app%5Bbot%5D"), true);
-        assert.equal(calls.length, 2);
-
-        const second = await tool.execute(args, {});
-        assert.equal(second.exit_code, 0);
-        assert.deepEqual(JSON.parse(second.stdout), JSON.parse(first.stdout));
-        assert.equal(calls.length, 2, "bot user ID and token are both cached");
-    } finally {
-        globalThis.fetch = originalFetch;
     }
 });

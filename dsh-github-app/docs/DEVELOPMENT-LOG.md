@@ -131,18 +131,14 @@
 - 全部离线：API 请求用注入的 `fetch` 替身；RSA 密钥在测试运行时用 `generateKeyPairSync` 生成到临时目录；设置页用真实 React 渲染；插件入口用会拒绝未注入服务的 Proxy 假 ctx。
 - 自测薄壳 `scripts/dev.sh` 转给仓库根共享 `../scripts/dev.sh`；`check` 读取 `package.json` 的 `dsh.tools` 断言 `github_app_exec` 在真实隔离 headless 宿主中注册。
 
-### 3.12 App name、Git 提交身份与 SSH→HTTPS 重写
+### 3.12 Git 提交身份与 SSH→HTTPS 重写
 
 - 背景：本机已登录 `git` / `gh` 时，`github_app_exec` 的 token 只影响 HTTPS/API 认证；SSH remote 走本机 SSH Key，commit author/committer 来自 `user.name` / `user.email`，因此本机提交看起来仍是用户身份。服务器无登录、remote 走 HTTPS 且身份配置不同，才显示 App 身份。
-- **App name（必填）**：设置页新增 `appName`（GitHub App slug，不含 `[bot]`），保存时必填；格式限制为字母、数字、点、下划线、连字符。为兼容升级前配置，读取旧 `config.json` 时允许缺失并按空字符串处理，设置视图会给出“请补填 App name”的 warning；保存时必须填写。
-- **默认 Git 提交身份**：`src/identity.mjs` 的 `resolveGitIdentity()` 按优先级解析：
-  1. 设置页显式填写了 `gitUserName` + `gitUserEmail` → 直接使用（不查 API）；
-  2. 两者留空且 `appName` 非空 → 默认 `<appName>[bot]` 与 `<bot-user-id>+<appName>[bot]@users.noreply.github.com`；`<bot-user-id>` 通过公开 `GET {apiBase}/users/<appName>[bot]` 查询（`fetchBotUserId`），并在插件进程内按 `apiBase + appName` 缓存；查询失败会给出可行动错误并提示手动填写邮箱；
-  3. 两者留空且 `appName` 为空（旧配置）→ 返回空 identity，沿用本机 Git 配置。
-  `github_app_exec` 子进程注入 `GIT_AUTHOR_NAME/EMAIL`、`GIT_COMMITTER_NAME/EMAIL`，不改 `~/.gitconfig`。
+- **可选 Git 用户名/邮箱**：设置页提供 `gitUserName` / `gitUserEmail` 两个可选输入。值完全由用户填写（例如 `Your Name` / `you@example.com`），插件不拼接、不推导、不查询 GitHub API；两个字段彼此独立，都可以留空。写入 `config.json`（版本仍为 1）。
+- **留空回退**：`github_app_exec` 仅对非空字段注入环境变量：`gitUserName` → `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME`，`gitUserEmail` → `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL`；未填的字段不设置环境变量，由本机 `git.config` 的 `user.name` / `user.email` 提供默认值。只影响子进程，不改 `~/.gitconfig`。
 - **SSH→HTTPS 自动重写**：`buildChildEnv()` 根据 `apiBase`（仅 `https`）生成 `url.https://<webHost>/.insteadOf` 的 `GIT_CONFIG_*` 条目，覆盖 `git@<host>:`、`ssh://git@<host>/`、`ssh://git@<host>:22/`；默认 api.github.com → github.com，GHE 用 apiBase 的 hostname。只作用于子进程环境，不修改仓库 remote / `.git/config`，因此用户手动 SSH 操作不受影响。
-- 设置页/Client：新增 `App name` 必填输入框与两个可选 Git 身份输入框；身份输入框占位提示随 `appName` 动态变为 `<app-name>[bot]` 与 `<bot-user-id>+<app-name>[bot]@users.noreply.github.com`；`normalizeSettingsInput` 要求 appName、校验身份成对与邮箱格式；`parseStoredConfig` 允许旧配置缺少 appName。
-- 测试：`identity.test.mjs`（显式优先、默认 bot 解析与缓存、旧配置不覆盖、404/畸形/网络错误）；`config`（appName 必填/slug 格式、旧 config 缺省为空、身份成对校验）；`settings`（appName 保存/回填、遗留配置 warning）；`exec`（identity 注入、SSH URL 子 git 重写、GHE/http 行为）；`plugin`（显式 identity 与自动 bot identity 传递、查询缓存）；`client-render`（App name 字段、动态占位与身份输入框）。
+- 设置页/Client：表单增加“Git 用户名（可选）”“Git 用户邮箱（可选）”输入框，占位 `Your Name` / `you@example.com`，提示留空沿用 `git.config`；`normalizeSettingsInput` 与 `parseStoredConfig` 校验单行与邮箱格式，不要求成对；设置视图回填非秘密字段。
+- 测试：`config`（可选/独立字段、邮箱格式、旧配置缺省为空）、`settings`（保存/回填/独立填写）、`exec`（全量/仅用户名/仅邮箱/留空继承的 env 注入、SSH URL 子 git 重写、GHE/http 行为）、`plugin`（显式 identity 传递）、`client-render`（用户名/邮箱输入框与占位）。早期的自动身份推导已按新设计移除。
 
 ### 3.13 DSH 0.4.0-rc.1 适配
 
@@ -151,7 +147,7 @@
 - 版本声明改为 `engines.dsh: "^0.3.0-rc.2 || ^0.4.0-rc.1"`；peer 范围改为 cordis `^4.2.0`、dsh-agent/dsh-tools `^0.3.0-rc.2 || ^0.4.0-rc.1`、schemastery `^3.20.0`；devDependencies 升级到 0.4.0-rc.1（Cordis 4.3.0、schemastery 3.21.0）并更新 lockfile。
 - 0.4 的 `ToolCallKind` 仍是 `read/edit/delete/move/search/execute/fetch/other`；原先 `presentCall` 返回的 `kind: "github"` 并不是合法值，这次改为 `kind: "execute"`（同时兼容 0.3/0.4），并补了断言。
 - 0.4 新增的 Tool `host` 模式未改变插件默认：`github_app_exec` 运行在本地宿主进程，不使用远程 execution host；这是符合插件本地私钥/store 设计的选择。
-- 验证：`pnpm test` 93/93（0.4 devDeps）；`DSH_BIN=<0.4.0-rc.1>` 与 `DSH_BIN=<0.3.0-rc.2>` 的 headless `check`/`check:installed` 均通过；两个版本的真实 Web 宿主都通过无头 Chromium 打开 Settings → GitHub App 并断言全部表单字段/缓存区可见；0.4 下 `POST /api/dsh-github-app/settings` 返回 200。
+- 验证：`pnpm test` 89/89（0.4 devDeps）；`DSH_BIN=<0.4.0-rc.1>` 与 `DSH_BIN=<0.3.0-rc.2>` 的 headless `check`/`check:installed` 均通过；两个版本的真实 Web 宿主都通过无头 Chromium 打开 Settings → GitHub App 并断言全部表单字段/缓存区可见；0.4 下 `POST /api/dsh-github-app/settings` 返回 200。
 
 ## 4. 踩坑记录
 
@@ -201,20 +197,19 @@
 
 ## 5. 验证记录
 
-- `pnpm test`：93 个离线单测全部通过（涵盖 identity、config、store、settings（含缓存摘要、读取前清理、appName 必填与遗留配置 warning）、settings-route、jwt、cache、token、exec（含命令超时、孙进程与 detached 进程占管道、非交互编辑器环境、SSH→HTTPS 重写与 `-m` 提示）、plugin（含启动清理、显式/自动 bot identity 与缓存）、manifest、client 渲染（含缓存 UI、App name 与动态占位））。
+- `pnpm test`：89 个离线单测全部通过（涵盖 config、store、settings（含缓存摘要、读取前清理、可选 Git 用户名/邮箱）、settings-route、jwt、cache、token、exec（含命令超时、孙进程与 detached 进程占管道、非交互编辑器环境、可选身份 env 注入与真实 git.config 回退、SSH→HTTPS 重写与 `-m` 提示）、plugin（含启动清理与显式 identity 传递）、manifest、client 渲染（含缓存 UI 与可选 Git 身份输入框））。
 - `pnpm run check` / `check:installed`：分别用真实 headless 宿主 **DSH 0.4.0-rc.1** 与 **DSH 0.3.0-rc.2**（`DSH_BIN` 指向旧版 `lib/bin.js`）验证，`github_app_exec` 均注册成功、安装副本文件集一致。
 - 真实 Web 宿主验证：0.4.0-rc.1 的启动图包含 `dsh-github-app` client，`POST /api/dsh-github-app/settings` 返回 200；用无头 Chromium 分别打开 0.4.0-rc.1 与 0.3.0-rc.2 的 Settings → GitHub App，均渲染出全部表单字段、保存/清除/刷新按钮与令牌缓存区，无 slot 渲染错误。
 - `pnpm run check:installed`：安装副本与源码一致、不含 test 资产。
-- `pnpm pack`：打包清单包含 `index.mjs`、`client.js`、`src/`（10 个模块，含 `identity.mjs`）、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README.md`、`LICENSE`，不含 test/docs/scripts。
-- 隔离 `dsh web --no-open --port 0` 启动成功（无 client 条目激活失败）；设置路由需要宿主认证，未做真实浏览器交互测试。
-- 未做真实 GitHub API 调用（需用户提供 App 配置）与真实 Web UI 点击验证；交付后需在宿主的 Settings → GitHub App 页面确认设置页渲染，并重启宿主使新代码加载。
+- `pnpm pack`：打包清单包含 `index.mjs`、`client.js`、`src/`（9 个模块）、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README.md`、`LICENSE`，不含 test/docs/scripts。
+- 未做真实 GitHub API 调用（需用户提供 App 配置）；真实 GitHub 推送/`gh` 交互未验证。
 
 ## 6. 已知限制
 
 - `github_app_exec` 仅 POSIX（macOS/Linux）；Windows 不支持 `GIT_ASKPASS` shell 脚本。
 - `github_app_exec` 是非交互环境：不打开编辑器；缺少 commit/tag 消息时快速失败并提示使用 `-m`。插件不管理外部交互式工具或口令输入；若子进程或其子进程挂起，由 `execTimeoutMs`、进程组终止和硬 settle 兜底。
 - SSH→HTTPS 重写只覆盖配置的 GitHub HTTPS API host 的标准 SSH URL（`git@host:`、`ssh://git@host/`、`ssh://git@host:22/`）；`~/.ssh/config` 别名、自定义 SSH 端口和非 HTTPS apiBase 不在范围内。插件不会修改本机全局 Git 配置。
-- 默认 Git bot 身份在首次执行时通过公开 API 查询 `/users/<appName>[bot]`，结果仅缓存在进程内；App name 必须是 GitHub App slug（不是显示名称/App ID）。查询失败（离线、限流、GHE 不公开该端点等）时命令会报错，此时可在设置页显式填写 Git 提交身份邮箱（或稍后重试）。GitHub Enterprise 环境下若 bot 用户查询不可用，需要手动填写身份。
+- Git 用户名和邮箱完全由用户填写，字段留空时使用本机 `git.config` 的 `user.name` / `user.email`；如果本机未配置完整，Git 提交会按自身规则报错。插件不查询 GitHub API，也不拼接或推导身份。
 - 设置页只编辑本机路径；私钥文件必须由用户自行放在本机并限制权限；同用户下的代理仍可能直接读取该文件（与原脚本相同的安全边界）。
 - 不提供跨用户 broker/物理隔离；需要强隔离时按原脚本 README 的 `gh-broker` + `sudo` 方案在插件外部署。
 - 模型工具只保留 `github_app_exec`，不提供原始 token / status 查询工具；token 只在子进程内部使用。

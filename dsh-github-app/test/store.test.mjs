@@ -26,11 +26,10 @@ test("writeConfig creates 0700/0600 files atomically and stores only the private
     const config = {
         appId: "123",
         installationId: "456",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
         apiBase: "https://api.github.com",
-        gitUserName: "my-app[bot]",
-        gitUserEmail: "123+my-app[bot]@users.noreply.github.com",
+        gitUserName: "Lei",
+        gitUserEmail: "lei@example.com",
     };
     await store.writeConfig(config);
 
@@ -44,11 +43,10 @@ test("writeConfig creates 0700/0600 files atomically and stores only the private
         version: 1,
         appId: "123",
         installationId: "456",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
         apiBase: "https://api.github.com",
-        gitUserName: "my-app[bot]",
-        gitUserEmail: "123+my-app[bot]@users.noreply.github.com",
+        gitUserName: "Lei",
+        gitUserEmail: "lei@example.com",
     });
     assert.equal(JSON.stringify(document).includes(key.privateKeyPem), false, "the key contents never enter the store");
     assert.deepEqual(await store.readConfig(), config);

@@ -75,32 +75,6 @@ export function normalizeInstallationId(value) {
 }
 
 /**
- * Validate and normalize the GitHub App name (the slug used by its bot user).
- * New saves require it; older stored configs may omit it and are read as "".
- * @param {unknown} value - settings value.
- * @param {{ required?: boolean }} [options] - whether an empty value is rejected.
- * @returns {string} trimmed slug or empty string.
- * @throws {Error} when required and empty, or when the format is invalid.
- */
-export function normalizeAppName(value, { required = true } = {}) {
-    if (value === undefined || value === null) {
-        if (required) throw new Error("App name（GitHub App slug）不能为空。");
-        return "";
-    }
-    if (typeof value !== "string") throw new Error("App name（GitHub App slug）必须是字符串。");
-    const text = value.trim();
-    if (text === "") {
-        if (required) throw new Error("App name（GitHub App slug）不能为空。");
-        return "";
-    }
-    if (/[\r\n]/u.test(text)) throw new Error("App name 不能包含换行符。");
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(text)) {
-        throw new Error("App name 格式非法：请填写 GitHub App 的 slug（字母、数字、点、下划线、连字符）。");
-    }
-    return text;
-}
-
-/**
  * Validate and normalize the GitHub API base URL.
  * @param {unknown} value - settings value; empty uses {@link DEFAULT_API_BASE}.
  * @returns {string} base URL without trailing slashes.
@@ -145,10 +119,10 @@ export function normalizePrivateKeyPath(value, env = process.env) {
  */
 export function normalizeGitUserName(value) {
     if (value === undefined || value === null) return "";
-    if (typeof value !== "string") throw new Error("Git 提交身份姓名（gitUserName）必须是字符串。");
+    if (typeof value !== "string") throw new Error("Git 用户名（gitUserName）必须是字符串。");
     const text = value.trim();
     if (text === "") return "";
-    if (/[\r\n]/u.test(text)) throw new Error("Git 提交身份姓名不能包含换行符。");
+    if (/[\r\n]/u.test(text)) throw new Error("Git 用户名不能包含换行符。");
     return text;
 }
 
@@ -160,24 +134,12 @@ export function normalizeGitUserName(value) {
  */
 export function normalizeGitUserEmail(value) {
     if (value === undefined || value === null) return "";
-    if (typeof value !== "string") throw new Error("Git 提交身份邮箱（gitUserEmail）必须是字符串。");
+    if (typeof value !== "string") throw new Error("Git 用户邮箱（gitUserEmail）必须是字符串。");
     const text = value.trim();
     if (text === "") return "";
-    if (/[\r\n]/u.test(text)) throw new Error("Git 提交身份邮箱不能包含换行符。");
-    if (!/^[^\s<>@]+@[^\s<>@]+$/u.test(text)) throw new Error("Git 提交身份邮箱格式非法。");
+    if (/[\r\n]/u.test(text)) throw new Error("Git 用户邮箱不能包含换行符。");
+    if (!/^[^\s<>@]+@[^\s<>@]+$/u.test(text)) throw new Error("Git 用户邮箱格式非法。");
     return text;
-}
-
-/**
- * The name and email are applied together so a partial identity cannot be stored.
- * @param {string} name - normalized name.
- * @param {string} email - normalized email.
- * @throws {Error} when only one of the two is provided.
- */
-function assertGitIdentityPair(name, email) {
-    if ((name === "") !== (email === "")) {
-        throw new Error("Git 提交身份的姓名和邮箱必须同时填写，或同时留空。");
-    }
 }
 
 /**
@@ -213,7 +175,7 @@ export async function inspectPrivateKeyFile(filePath) {
  * Validate a stored settings document and return the usable app configuration.
  * @param {unknown} document - parsed `config.json`.
  * @returns {{ appId: string, installationId: string, privateKeyPath: string, apiBase: string,
- *   appName: string, gitUserName: string, gitUserEmail: string }} app config.
+ *   gitUserName: string, gitUserEmail: string }} app config.
  * @throws {Error} when the document is corrupt or has invalid fields.
  */
 export function parseStoredConfig(document) {
@@ -227,22 +189,19 @@ export function parseStoredConfig(document) {
     let installationId;
     let privateKeyPath;
     let apiBase;
-    let appName;
     let gitUserName;
     let gitUserEmail;
     try {
         appId = normalizeAppId(document.appId);
         installationId = normalizeInstallationId(document.installationId);
-        appName = normalizeAppName(document.appName, { required: false });
         privateKeyPath = normalizePrivateKeyPath(document.privateKeyPath);
         apiBase = normalizeApiBase(document.apiBase);
         gitUserName = normalizeGitUserName(document.gitUserName);
         gitUserEmail = normalizeGitUserEmail(document.gitUserEmail);
-        assertGitIdentityPair(gitUserName, gitUserEmail);
     } catch (error) {
         throw new Error(`插件存储文件字段无效：${error?.message ?? String(error)}。请到 Settings → GitHub App 重新保存配置。`);
     }
-    return { appId, installationId, privateKeyPath, apiBase, appName, gitUserName, gitUserEmail };
+    return { appId, installationId, privateKeyPath, apiBase, gitUserName, gitUserEmail };
 }
 
 /**
@@ -250,7 +209,7 @@ export function parseStoredConfig(document) {
  * @param {unknown} input - submitted object.
  * @param {{ env?: Record<string, string | undefined> }} [options] - environment for `~` expansion.
  * @returns {{ appId: string, installationId: string, privateKeyPath: string, apiBase: string,
- *   appName: string, gitUserName: string, gitUserEmail: string }} normalized app config.
+ *   gitUserName: string, gitUserEmail: string }} normalized app config.
  * @throws {Error} on missing, wrong-type, or unknown fields.
  */
 export function normalizeSettingsInput(input, { env = process.env } = {}) {
@@ -260,7 +219,6 @@ export function normalizeSettingsInput(input, { env = process.env } = {}) {
     const allowed = new Set([
         "appId",
         "installationId",
-        "appName",
         "privateKeyPath",
         "apiBase",
         "gitUserName",
@@ -271,13 +229,11 @@ export function normalizeSettingsInput(input, { env = process.env } = {}) {
     }
     const appId = normalizeAppId(input.appId);
     const installationId = normalizeInstallationId(input.installationId);
-    const appName = normalizeAppName(input.appName);
     const privateKeyPath = normalizePrivateKeyPath(input.privateKeyPath, env);
     const apiBase = normalizeApiBase(input.apiBase);
     const gitUserName = normalizeGitUserName(input.gitUserName);
     const gitUserEmail = normalizeGitUserEmail(input.gitUserEmail);
-    assertGitIdentityPair(gitUserName, gitUserEmail);
-    return { appId, installationId, privateKeyPath, apiBase, appName, gitUserName, gitUserEmail };
+    return { appId, installationId, privateKeyPath, apiBase, gitUserName, gitUserEmail };
 }
 
 /**

@@ -47,11 +47,11 @@ test("real React renders the settings page in Chinese", () => {
     assert.match(html, /Installation ID/u);
     assert.match(html, /私钥文件路径/u);
     assert.match(html, /GitHub API Base URL/u);
-    assert.match(html, /App name（GitHub App slug，必填）/u);
-    assert.match(html, /placeholder="&lt;app-name&gt;\[bot\]"/u);
-    assert.match(html, /placeholder="&lt;bot-user-id&gt;\+&lt;app-name&gt;\[bot\]@users\.noreply\.github\.com"/u);
-    assert.match(html, /Git 提交身份：姓名（可选）/u);
-    assert.match(html, /Git 提交身份：邮箱（可选）/u);
+    assert.match(html, /placeholder="Your Name"/u);
+    assert.match(html, /placeholder="you@example\.com"/u);
+    assert.match(html, /Git 用户名（可选）/u);
+    assert.match(html, /Git 用户邮箱（可选）/u);
+    assert.match(html, /git\.config 的 user\.name \/ user\.email/u);
     assert.match(html, /不会修改 ~\/\.gitconfig/u);
     assert.match(html, /保存/u);
     assert.match(html, /清除/u);
@@ -61,8 +61,9 @@ test("real React renders the settings page in English", () => {
     const { Entry } = mount({ localeId: "en" });
     const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
     assert.match(html, /Private key path/u);
-    assert.match(html, /Git commit identity: name \(optional\)/u);
-    assert.match(html, /Git commit identity: email \(optional\)/u);
+    assert.match(html, /Git username \(optional\)/u);
+    assert.match(html, /Git email \(optional\)/u);
+    assert.match(html, /git\.config/u);
     assert.match(html, /Save/u);
     assert.match(html, /Clear/u);
 });
@@ -112,11 +113,10 @@ test("the settings page renders cached token summaries without token values", ()
         location: "/store",
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: "/tmp/private-key.pem",
         apiBase: "https://api.github.com",
-        gitUserName: "my-app[bot]",
-        gitUserEmail: "123+my-app[bot]@users.noreply.github.com",
+        gitUserName: "Lei",
+        gitUserEmail: "lei@example.com",
         tokenCache: {
             directory: "/store/tokens",
             entries: [
@@ -147,7 +147,6 @@ test("the settings page renders cached token summaries without token values", ()
     const marker = 'const [state, setState] = useState({ status: "loading" });';
     const draftMarker = `const [draft, setDraft] = useState({
                 appId: "",
-                appName: "",
                 installationId: "",
                 privateKeyPath: "",
                 apiBase: "",
@@ -159,15 +158,14 @@ test("the settings page renders cached token summaries without token values", ()
         `const [draft, setDraft] = useState(${JSON.stringify({
             appId: "1",
             installationId: "2",
-            appName: "my-app",
-            privateKeyPath: "/tmp/private-key.pem",
+                privateKeyPath: "/tmp/private-key.pem",
             apiBase: "https://api.github.com",
-            gitUserName: "my-app[bot]",
-            gitUserEmail: "123+my-app[bot]@users.noreply.github.com",
+            gitUserName: "Lei",
+            gitUserEmail: "lei@example.com",
         })});`,
     );
     assert.notEqual(source, SOURCE, "could not inject the ready state");
-    assert.ok(source.includes('"gitUserName":"my-app[bot]"'), "could not inject the draft identity");
+    assert.ok(source.includes('"gitUserName":"Lei"'), "could not inject the draft identity");
     const { Entry } = mount({ source });
     const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
     assert.match(html, /令牌缓存/u);
@@ -180,10 +178,10 @@ test("the settings page renders cached token summaries without token values", ()
     assert.match(html, /App 默认权限/u);
     assert.match(html, /缓存文件异常/u);
     assert.match(html, /token-broken\.json/u);
-    assert.match(html, /value="my-app\[bot\]"/u);
-    assert.match(html, /value="123\+my-app\[bot\]@users\.noreply\.github\.com"/u);
-    assert.match(html, /placeholder="my-app\[bot\]"/u);
-    assert.match(html, /placeholder="&lt;bot-user-id&gt;\+my-app\[bot\]@users\.noreply\.github\.com"/u);
+    assert.match(html, /value="Lei"/u);
+    assert.match(html, /value="lei@example\.com"/u);
+    assert.match(html, /placeholder="Your Name"/u);
+    assert.match(html, /placeholder="you@example\.com"/u);
     assert.equal(html.includes("secret-token"), false);
 
     const english = mount({ source, localeId: "en" });

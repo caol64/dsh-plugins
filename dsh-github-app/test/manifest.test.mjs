@@ -18,7 +18,6 @@ const RUNTIME_FILES = [
     "src/cache.mjs",
     "src/config.mjs",
     "src/exec.mjs",
-    "src/identity.mjs",
     "src/jwt.mjs",
     "src/settings-route.mjs",
     "src/settings.mjs",

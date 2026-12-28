@@ -207,7 +207,10 @@ export const name = 'dev-probe';
 export const inject = ['tools'];
 export const apply = (ctx) => {
   ctx.on('agent/pre-step', async () => {
-    const names = ctx.tools.definitions().map((d) => d.name);
+    const definitions = typeof ctx.tools.getAll === 'function'
+      ? ctx.tools.getAll()
+      : ctx.tools.definitions();
+    const names = definitions.map((d) => d.name);
     const wanted = (process.env.DEVPROBE_TOOL ?? '').trim();
     if (wanted === '') {
       console.log(`DEVPROBE tools=${names.length} present=true has_bash=${names.includes('bash')}`);

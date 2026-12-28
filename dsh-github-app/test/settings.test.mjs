@@ -32,7 +32,6 @@ test("the settings view includes cached token state without token values", async
     const config = {
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
         apiBase: "https://api.github.com",
     };
@@ -96,27 +95,25 @@ test("save validates and writes settings, and the view never contains the privat
     const view = await operations.save({
         appId: " 123 ",
         installationId: " 456 ",
-        appName: " my-app ",
         privateKeyPath: "~/private-key.pem",
         apiBase: "",
-        gitUserName: " my-app[bot] ",
-        gitUserEmail: " 123+my-app[bot]@users.noreply.github.com ",
+        gitUserName: " Lei ",
+        gitUserEmail: " lei@example.com ",
     });
     assert.equal(view.configured, true);
     assert.equal(view.appId, "123");
     assert.equal(view.installationId, "456");
-    assert.equal(view.appName, "my-app");
     assert.equal(view.privateKeyPath, key.privatePath);
     assert.equal(view.apiBase, "https://api.github.com");
-    assert.equal(view.gitUserName, "my-app[bot]");
-    assert.equal(view.gitUserEmail, "123+my-app[bot]@users.noreply.github.com");
+    assert.equal(view.gitUserName, "Lei");
+    assert.equal(view.gitUserEmail, "lei@example.com");
     assert.equal(view.location, store.directory);
     assert.equal(JSON.stringify(view).includes(key.privateKeyPem), false);
 
     const document = JSON.parse(await readFile(store.configFile, "utf8"));
     assert.equal(document.privateKeyPath, key.privatePath);
-    assert.equal(document.gitUserName, "my-app[bot]");
-    assert.equal(document.gitUserEmail, "123+my-app[bot]@users.noreply.github.com");
+    assert.equal(document.gitUserName, "Lei");
+    assert.equal(document.gitUserEmail, "lei@example.com");
     assert.equal(JSON.stringify(document).includes("PRIVATE KEY"), false);
     assert.deepEqual(await operations.settings(), view);
 });
@@ -124,35 +121,24 @@ test("save validates and writes settings, and the view never contains the privat
 test("save rejects invalid fields and missing or unreadable private key paths", async (t) => {
     const { key, operations } = await fixture(t);
     await assert.rejects(
-        () => operations.save({ appId: "x", installationId: "2", appName: "my-app", privateKeyPath: key.privatePath }),
+        () => operations.save({ appId: "x", installationId: "2", privateKeyPath: key.privatePath }),
         (error) => error instanceof SettingsError && error.status === 400 && /APP_ID/u.test(error.message),
     );
     await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: key.privatePath, unknown: 1 }),
+        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath, unknown: 1 }),
         (error) => error.status === 400 && /未知的设置字段/u.test(error.message),
     );
     await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: key.privatePath, apiBase: "ftp://x" }),
+        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath, apiBase: "ftp://x" }),
         (error) => error.status === 400 && /只支持 http/u.test(error.message),
     );
     await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: path.join(key.privatePath, "missing") }),
+        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: path.join(key.privatePath, "missing") }),
         (error) => error.status === 400 && /不存在/u.test(error.message),
     );
     await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: path.dirname(key.privatePath) }),
+        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: path.dirname(key.privatePath) }),
         (error) => error.status === 400 && /不是文件/u.test(error.message),
-    );
-    await assert.rejects(
-        () =>
-            operations.save({
-                appId: "1",
-                installationId: "2",
-                appName: "my-app",
-                privateKeyPath: key.privatePath,
-                gitUserName: "only-name",
-            }),
-        (error) => error.status === 400 && /同时填写/u.test(error.message),
     );
 });
 
@@ -162,7 +148,6 @@ test("save returns a warning when the private key file is group/world readable",
     const view = await operations.save({
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
     });
     assert.equal(view.configured, true);
@@ -188,7 +173,7 @@ test("save failures are surfaced with a store error status", async (t) => {
         logger: { warn: (message) => warnings.push(message) },
     });
     await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: key.privatePath }),
+        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath }),
         (error) =>
             error instanceof SettingsError &&
             error.status === 500 &&
@@ -213,7 +198,6 @@ test("a configured store with a missing key file reports a warning", async (t) =
     await store.writeConfig({
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
         apiBase: "https://api.github.com",
     });
@@ -225,7 +209,6 @@ test("a configured store with a missing key file reports a warning", async (t) =
 
 test("clear removes settings and cached tokens but keeps the private key file", async (t) => {
     const { key, store, operations } = await fixture(t);
-    await operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: key.privatePath });
     await mkdir(store.tokensDir, { recursive: true, mode: 0o700 });
     await writeFile(path.join(store.tokensDir, "token-x.json"), "{}", { mode: 0o600 });
 
@@ -241,7 +224,7 @@ test("without a store operations answer safely and reject writes with 503", asyn
     const operations = createSettingsOperations({ store: undefined, env: { HOME: root } });
     assert.deepEqual(await operations.settings(), { configured: false, writable: false, store: false });
     await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", appName: "my-app", privateKeyPath: key.privatePath }),
+        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath }),
         (error) => error.status === 503 && error.code === "store-unavailable",
     );
     await assert.rejects(
@@ -250,16 +233,23 @@ test("without a store operations answer safely and reject writes with 503", asyn
     );
 });
 
-test("a legacy config without appName still loads with a warning", async (t) => {
-    const { store, operations, key } = await fixture(t);
-    await store.writeConfig({
+test("git username and email are optional and can be saved independently", async (t) => {
+    const { key, operations } = await fixture(t);
+    const nameOnly = await operations.save({
         appId: "1",
         installationId: "2",
         privateKeyPath: key.privatePath,
-        apiBase: "https://api.github.com",
+        gitUserName: "Lei",
     });
-    const view = await operations.settings();
-    assert.equal(view.configured, true);
-    assert.equal(view.appName, "");
-    assert.match(view.warnings.join(" "), /App name.*未填写/u);
+    assert.equal(nameOnly.gitUserName, "Lei");
+    assert.equal(nameOnly.gitUserEmail, "");
+
+    const emailOnly = await operations.save({
+        appId: "1",
+        installationId: "2",
+        privateKeyPath: key.privatePath,
+        gitUserEmail: "lei@example.com",
+    });
+    assert.equal(emailOnly.gitUserName, "");
+    assert.equal(emailOnly.gitUserEmail, "lei@example.com");
 });

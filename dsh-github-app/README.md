@@ -7,12 +7,8 @@ DeepSeek Harness 插件：为代理按需签发**短时效、按仓库和权限�
 ## 功能
 
 - **一个原生工具**（不注册 skill）：`github_app_exec`——在注入令牌的环境中执行命令（`gh` / `git` 等），token 不进入对话与会话记录。原 CLI 的 `token` / `status` 子命令不再作为模型工具暴露：原始 token 由 `exec` 内部使用；缓存状态放进设置页。
-- **设置页**（Settings → GitHub App）：填写 App ID、**App name（GitHub App slug，必填）**、Installation ID、私钥**文件路径**、API Base URL，以及可选的 **Git 提交身份**（姓名/邮箱），保存后下一次工具调用立即生效；同时显示**令牌缓存状态**（每个作用域的仓库/权限、到期时间、剩余时间、是否有效、缓存目录），可点击刷新；**永不显示 token**。
-- **App bot 默认 Git 提交身份**：`App name` 必填（GitHub App 的 slug，例如 `my-app`）。Git 提交身份姓名/邮箱留空时，`github_app_exec` 默认使用：
-  - 姓名：`<app-name>[bot]`
-  - 邮箱：`<bot-user-id>+<app-name>[bot]@users.noreply.github.com`
-
-  `<bot-user-id>`（GitHub 上的 bot 用户数字 ID，不是 App ID）在首次执行时通过 `GET {apiBase}/users/<app-name>[bot]` 解析并缓存在进程内；也可在设置页填写姓名+邮箱覆盖默认值。只对 `github_app_exec` 内执行的 `commit` / annotated `tag` 注入 `GIT_AUTHOR_*` / `GIT_COMMITTER_*`，**不会修改** `~/.gitconfig`。
+- **设置页**（Settings → GitHub App）：填写 App ID、Installation ID、私钥**文件路径**、API Base URL，以及可选的 **Git 用户名**和**用户邮箱**，保存后下一次工具调用立即生效；同时显示**令牌缓存状态**（每个作用域的仓库/权限、到期时间、剩余时间、是否有效、缓存目录），可点击刷新；**永不显示 token**。
+- **可选 Git 用户名/邮箱**：完全由用户填写，插件不拼接、不推断、不查询 GitHub API。填写后只对 `github_app_exec` 内执行的 `commit` / annotated `tag` 注入 `GIT_AUTHOR_NAME/EMAIL`、`GIT_COMMITTER_NAME/EMAIL`；留空则保留本机 `git.config` 的 `user.name` / `user.email` 默认值。两个字段彼此独立、均可留空，插件不会修改 `~/.gitconfig`。
 - **SSH remote 自动 HTTPS 重写**：`github_app_exec` 只对子进程注入 `url.https://<host>/.insteadOf`，把 `git@github.com:` / `ssh://git@github.com/` 等 GitHub SSH URL 自动改写为 HTTPS，由 `GIT_ASKPASS` 提供 App token；不修改仓库 `.git/config`，你手动使用 SSH 时不受影响。
 - **插件自有存储**（不写 `config.env`、不写共享的 `~/.dsh/.credentials.yaml`）：
   - `<DSH_HOME>/storages/dsh-github-app/config.json`（设置，`0600`）
@@ -76,16 +72,15 @@ dsh plugin --profile web remove dsh-github-app
 | 字段 | 说明 |
 |---|---|
 | App ID | GitHub App 的数字 ID |
-| App name（`appName`，**必填**） | GitHub App 的 **slug**（App 设置页 URL 中的名称，不含 `[bot]`），例如 `my-app`；用于生成默认 Git 提交身份 |
 | Installation ID | 安装页 URL 末尾的数字 |
 | 私钥文件路径（`PRIVATE_KEY_PATH`） | `.pem` 私钥文件的本地路径；支持 `~`，保存时规范化为绝对路径 |
 | GitHub API Base URL | 默认 `https://api.github.com`；GitHub Enterprise Server 可改成 `https://ghe.example.com/api/v3` |
-| Git 提交身份：姓名（`gitUserName`，可选） | 覆盖默认姓名；占位提示按 App name 显示为 `<app-name>[bot]`。与邮箱必须同时填写或同时留空 |
-| Git 提交身份：邮箱（`gitUserEmail`，可选） | 覆盖默认邮箱；占位提示按 App name 显示为 `<bot-user-id>+<app-name>[bot]@users.noreply.github.com` |
+| Git 用户名（`gitUserName`，可选） | 用户自行填写完整名称（例如 `Your Name`）；留空沿用本机 `git.config` 的 `user.name` |
+| Git 用户邮箱（`gitUserEmail`，可选） | 用户自行填写完整邮箱（例如 `you@example.com`）；留空沿用本机 `git.config` 的 `user.email` |
 
-> Commit/tag 的 author/committer 与 token 认证是两回事。`github_app_exec` 的 token 只决定 HTTPS/API 的认证身份；填写 App name 后，Git 提交身份留空即默认使用 GitHub App bot 身份（自动查询 bot 用户 ID）。也可以手动填写姓名/邮箱覆盖默认值，或在命令中用 `-c user.name=... -c user.email=...` 临时指定。只对插件子进程生效，不会改 `~/.gitconfig`。GitHub App bot 的 `<bot-user-id>` 也可通过 `gh api "/users/<app-slug>[bot]" --jq .id` 查询（参见 [actions/create-github-app-token 文档](https://github.com/actions/create-github-app-token#configure-git-cli-for-an-apps-bot-user)）。
+> Commit/tag 的 author/committer 与 token 认证是两回事。`github_app_exec` 的 token 只决定 HTTPS/API 的认证身份；Git 用户名/邮箱完全由用户填写，插件不会拼接或推导。两个字段都可独立留空，留空的那个沿用本机 `git.config` 默认值；填写后只对插件子进程生效，不会改 `~/.gitconfig`。也可以在命令中用 `-c user.name=... -c user.email=...` 临时指定。
 
-保存时 Host 会校验：App ID / Installation ID 必须是数字；App name 必填且必须是 GitHub App slug 格式（字母、数字、点、下划线、连字符，不能含空格）；私钥路径必须指向存在且可读的普通文件；API Base 必须是 `http(s)` URL；Git 提交身份若填写，姓名与邮箱必须同时提供，邮箱需为单行 `a@b` 形式。旧版本保存的配置若缺少 App name 仍可读取并在设置页提示补填，但保存前必须填写。**私钥内容不会被读取或上传到浏览器**；若私钥文件对组/其他用户可读，页面会提示执行 `chmod 600`。
+保存时 Host 会校验：App ID / Installation ID 必须是数字；私钥路径必须指向存在且可读的普通文件；API Base 必须是 `http(s)` URL；Git 用户名必须为单行文本，Git 用户邮箱若填写需为单行 `a@b` 形式。**私钥内容不会被读取或上传到浏览器**；若私钥文件对组/其他用户可读，页面会提示执行 `chmod 600`。
 
 设置变化无需重启：每次工具调用都会实时读取插件存储中的配置。
 
@@ -115,7 +110,7 @@ dsh plugin --profile web remove dsh-github-app
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `github_app_exec` | `command`（必填，argv 字符串数组）、`cwd?`、`repositories?`、`permissions?`、`force?` | 先签发/复用作用域匹配的 token，解析 Git 提交身份（显式设置或 App bot 默认值），再在子进程环境中注入 `GH_TOKEN`、`GITHUB_TOKEN`、`GIT_ASKPASS`、非交互编辑器、Git 提交身份并执行 `command`（**不经过 shell**）；同时把 GitHub SSH URL 重写为 HTTPS。返回 `{ exit_code, stdout, stderr, truncated }`。非零退出码作为数据返回；标准输出/错误超过 `maxOutputChars` 时保留尾部并置 `truncated: true`；若因缺少 commit/tag 消息而失败，stderr 会附带使用 `-m` 的提示。命令执行超过 `execTimeoutMs`（默认 120000 ms）会终止**整个子进程组**（SIGTERM，2 秒后 SIGKILL，包含 git 启动的编辑器或其他子进程），即使遗留子进程仍占用 stdout/stderr 管道，也会在宽限时间后强制结束并返回超时错误。 |
+| `github_app_exec` | `command`（必填，argv 字符串数组）、`cwd?`、`repositories?`、`permissions?`、`force?` | 先签发/复用作用域匹配的 token，再在子进程环境中注入 `GH_TOKEN`、`GITHUB_TOKEN`、`GIT_ASKPASS`、非交互编辑器，以及用户填写的可选 Git 用户名/邮箱（未填的字段由本机 `git.config` 提供默认值）并执行 `command`（**不经过 shell**）；同时把 GitHub SSH URL 重写为 HTTPS。返回 `{ exit_code, stdout, stderr, truncated }`。非零退出码作为数据返回；标准输出/错误超过 `maxOutputChars` 时保留尾部并置 `truncated: true`；若因缺少 commit/tag 消息而失败，stderr 会附带使用 `-m` 的提示。命令执行超过 `execTimeoutMs`（默认 120000 ms）会终止**整个子进程组**（SIGTERM，2 秒后 SIGKILL，包含 git 启动的编辑器或其他子进程），即使遗留子进程仍占用 stdout/stderr 管道，也会在宽限时间后强制结束并返回超时错误。 |
 
 参数说明：
 - `repositories`：`owner/repo` 或 `repo` 数组（去重排序）；省略表示 App 安装可访问的全部仓库。
@@ -140,9 +135,9 @@ dsh plugin --profile web remove dsh-github-app
 - `github_app_exec` 依赖 POSIX 的 `GIT_ASKPASS` 机制，**仅支持 macOS / Linux**；Windows 会返回明确的“不支持”错误。
 - `github_app_exec` 默认单条命令执行超时 `execTimeoutMs = 120000`（2 分钟）；超时会终止子进程并报错。较慢的 `git clone` / 大仓库推送可在 profile 的 `cordis.patch.yml` 里调大该值。
 - Token 不能直接用于 SSH 认证。`github_app_exec` 在子进程内把 GitHub 的 `git@github.com:`、`ssh://git@github.com/`（含 22 端口）等 SSH URL 自动重写为对应 HTTPS URL（默认 github.com；GitHub Enterprise 使用配置的 API host），再用 token 认证；只影响该子进程，不改仓库 remote。`~/.ssh/config` 里的自定义别名、非标准 SSH 端口，以及非 HTTPS 的 `apiBase` 不在重写范围内。
-- 默认 Git 提交身份会查询 `GET {apiBase}/users/<app-name>[bot]`（公开 API，不携带 token）；查询结果只在进程内缓存，不写入 `config.json`。查询失败（App name 不是 slug、网络错误、API 限制等）时工具会报错并提示可在设置页手动填写 Git 提交身份邮箱绕过解析。
+- Git 提交身份字段都可不填；插件不推断、不拼接、不查询 `/users/...`。只填用户名或只填邮箱时，另一个字段由本机 `git.config` 的 `user.name` / `user.email` 补上。
 - 设置页与存储目录中的 `config.json` 只保存私钥**路径**；`tokens/` 中缓存的是短时效安装令牌（同样按 `0700`/`0600` 保护），清除设置或删除插件存储目录即可一并清理。
-- 设置页路由为 `POST /api/dsh-github-app/settings`，只返回非私钥的设置字段（App ID、Installation ID、私钥路径、API Base、Git 提交身份姓名/邮箱）以及**不含 token 的缓存摘要**（作用域、到期/剩余时间、是否有效、错误信息）；私钥文件内容与 token 永不经过该路由。
+- 设置页路由为 `POST /api/dsh-github-app/settings`，只返回非私钥的设置字段（App ID、Installation ID、私钥路径、API Base、可选的 Git 用户名/邮箱）以及**不含 token 的缓存摘要**（作用域、到期/剩余时间、是否有效、错误信息）；私钥文件内容与 token 永不经过该路由。
 
 ## 版本兼容
 

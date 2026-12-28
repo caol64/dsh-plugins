@@ -1,8 +1,8 @@
 /**
  * Browser half of dsh-github-app: a settings page under Settings → GitHub App.
  *
- * The page edits the four non-secret settings (App ID, Installation ID, private
- * key PATH, API base) and saves them through the Host's exact Fetch route
+ * The page edits the non-secret settings (App ID, Installation ID, private key
+ * PATH, API base and optional Git username/email) and saves them through the Host's exact Fetch route
  * `POST /api/dsh-github-app/settings`. The private key itself stays in the file
  * named by the path and never crosses this page or the plugin store.
  *
@@ -34,23 +34,18 @@ window.__ModuleLoader__.load({
                 stateFailed: "设置读取失败",
                 appIdLabel: "App ID",
                 appIdPlaceholder: "GitHub App 的数字 ID",
-                appNameLabel: "App name（GitHub App slug，必填）",
-                appNamePlaceholder: "my-app",
-                appNameHint:
-                    "GitHub App 的 slug（App 设置页 URL 中的名称），用于生成默认 Git 提交身份；不包含 [bot] 后缀。",
                 installationIdLabel: "Installation ID",
                 installationIdPlaceholder: "安装页 URL 末尾的数字",
                 privateKeyLabel: "私钥文件路径（PRIVATE_KEY_PATH）",
                 privateKeyPlaceholder: "~/.config/github-app-token-manager/private-key.pem",
                 apiBaseLabel: "GitHub API Base URL",
                 apiBasePlaceholder: "https://api.github.com",
-                gitUserNameLabel: "Git 提交身份：姓名（可选）",
-                gitUserNamePlaceholder: "<app-name>[bot]",
-                gitUserEmailLabel: "Git 提交身份：邮箱（可选）",
-                gitUserEmailPlaceholder: "<bot-user-id>+<app-name>[bot]@users.noreply.github.com",
+                gitUserNameLabel: "Git 用户名（可选）",
+                gitUserNamePlaceholder: "Your Name",
+                gitUserEmailLabel: "Git 用户邮箱（可选）",
+                gitUserEmailPlaceholder: "you@example.com",
                 gitIdentityHint:
-                    "留空时默认使用 GitHub App bot 身份：<app-name>[bot] 与 <bot-user-id>+<app-name>[bot]@users.noreply.github.com；<bot-user-id> 会在首次执行时通过 GitHub API 解析。填写时姓名与邮箱必须同时提供。仅对 github_app_exec 内的 commit/tag 生效，不会修改 ~/.gitconfig。",
-                gitIdentityPair: "Git 提交身份的姓名和邮箱必须同时填写，或同时留空。",
+                    "可选；留空时沿用本机 git.config 的 user.name / user.email。填写后仅对 github_app_exec 内执行的 commit/tag 生效（GIT_AUTHOR_* / GIT_COMMITTER_*），不会修改 ~/.gitconfig。",
                 pathHint:
                     "支持 ~ 开头的路径，保存时会规范化为绝对路径；建议先执行 chmod 600 保护私钥文件。",
                 save: "保存",
@@ -102,23 +97,18 @@ window.__ModuleLoader__.load({
                 stateFailed: "Could not read settings",
                 appIdLabel: "App ID",
                 appIdPlaceholder: "Numeric GitHub App ID",
-                appNameLabel: "App name (GitHub App slug, required)",
-                appNamePlaceholder: "my-app",
-                appNameHint:
-                    "The GitHub App slug (the name in the app settings URL) used to derive the default Git commit identity; omit the [bot] suffix.",
                 installationIdLabel: "Installation ID",
                 installationIdPlaceholder: "Number at the end of the installation URL",
                 privateKeyLabel: "Private key path (PRIVATE_KEY_PATH)",
                 privateKeyPlaceholder: "~/.config/github-app-token-manager/private-key.pem",
                 apiBaseLabel: "GitHub API base URL",
                 apiBasePlaceholder: "https://api.github.com",
-                gitUserNameLabel: "Git commit identity: name (optional)",
-                gitUserNamePlaceholder: "<app-name>[bot]",
-                gitUserEmailLabel: "Git commit identity: email (optional)",
-                gitUserEmailPlaceholder: "<bot-user-id>+<app-name>[bot]@users.noreply.github.com",
+                gitUserNameLabel: "Git username (optional)",
+                gitUserNamePlaceholder: "Your Name",
+                gitUserEmailLabel: "Git email (optional)",
+                gitUserEmailPlaceholder: "you@example.com",
                 gitIdentityHint:
-                    "Leave both blank to use the GitHub App bot identity: <app-name>[bot] and <bot-user-id>+<app-name>[bot]@users.noreply.github.com; <bot-user-id> is resolved via the GitHub API on first use. If filled, both name and email are required. Applies only to commits/tags created inside github_app_exec; ~/.gitconfig is never modified.",
-                gitIdentityPair: "Provide both the Git commit identity name and email, or leave both blank.",
+                    "Optional; leave fields blank to use user.name / user.email from your local git.config. When set, applies only to commits/tags created inside github_app_exec (GIT_AUTHOR_* / GIT_COMMITTER_*); ~/.gitconfig is never modified.",
                 pathHint:
                     "Paths starting with ~ are expanded when saved. Run chmod 600 on the private key file to protect it.",
                 save: "Save",
@@ -254,7 +244,6 @@ window.__ModuleLoader__.load({
         function draftFrom(state) {
             return {
                 appId: typeof state?.appId === "string" ? state.appId : "",
-                appName: typeof state?.appName === "string" ? state.appName : "",
                 installationId: typeof state?.installationId === "string" ? state.installationId : "",
                 privateKeyPath: typeof state?.privateKeyPath === "string" ? state.privateKeyPath : "",
                 apiBase: typeof state?.apiBase === "string" ? state.apiBase : "",
@@ -322,7 +311,6 @@ window.__ModuleLoader__.load({
             const [state, setState] = useState({ status: "loading" });
             const [draft, setDraft] = useState({
                 appId: "",
-                appName: "",
                 installationId: "",
                 privateKeyPath: "",
                 apiBase: "",
@@ -373,10 +361,6 @@ window.__ModuleLoader__.load({
                     setNotice({ tone: "error", text: text.emptyField(text.appIdLabel) });
                     return;
                 }
-                if (draft.appName.trim() === "") {
-                    setNotice({ tone: "error", text: text.emptyField(text.appNameLabel) });
-                    return;
-                }
                 if (draft.installationId.trim() === "") {
                     setNotice({ tone: "error", text: text.emptyField(text.installationIdLabel) });
                     return;
@@ -385,19 +369,12 @@ window.__ModuleLoader__.load({
                     setNotice({ tone: "error", text: text.emptyField(text.privateKeyLabel) });
                     return;
                 }
-                const identityName = draft.gitUserName.trim();
-                const identityEmail = draft.gitUserEmail.trim();
-                if ((identityName === "") !== (identityEmail === "")) {
-                    setNotice({ tone: "error", text: text.gitIdentityPair });
-                    return;
-                }
                 setBusy(true);
                 setNotice(null);
                 try {
                     const next = await callSettings("save", {
                         appId: draft.appId,
                         installationId: draft.installationId,
-                        appName: draft.appName,
                         privateKeyPath: draft.privateKeyPath,
                         apiBase: draft.apiBase,
                         gitUserName: draft.gitUserName,
@@ -470,13 +447,6 @@ window.__ModuleLoader__.load({
                 ready && state.tokenCache && typeof state.tokenCache === "object" ? state.tokenCache : undefined;
             const cacheEntries = Array.isArray(tokenCache?.entries) ? tokenCache.entries : [];
             const cacheErrors = Array.isArray(tokenCache?.errors) ? tokenCache.errors : [];
-            const appName = draft.appName.trim();
-            const gitUserNamePlaceholder =
-                appName === "" ? text.gitUserNamePlaceholder : `${appName}[bot]`;
-            const gitUserEmailPlaceholder =
-                appName === ""
-                    ? text.gitUserEmailPlaceholder
-                    : `<bot-user-id>+${appName}[bot]@users.noreply.github.com`;
 
             return h(
                 "section",
@@ -507,23 +477,6 @@ window.__ModuleLoader__.load({
                             placeholder: text.appIdPlaceholder,
                             onChange: updateField("appId"),
                         }),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.appNameLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "appName",
-                            type: "text",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.appName,
-                            disabled,
-                            placeholder: text.appNamePlaceholder,
-                            onChange: updateField("appName"),
-                        }),
-                        h("p", { className: "gha-hint" }, text.appNameHint),
                     ),
                     h(
                         "label",
@@ -587,7 +540,7 @@ window.__ModuleLoader__.load({
                             spellCheck: false,
                             value: draft.gitUserName,
                             disabled,
-                            placeholder: gitUserNamePlaceholder,
+                            placeholder: text.gitUserNamePlaceholder,
                             onChange: updateField("gitUserName"),
                         }),
                     ),
@@ -603,7 +556,7 @@ window.__ModuleLoader__.load({
                             spellCheck: false,
                             value: draft.gitUserEmail,
                             disabled,
-                            placeholder: gitUserEmailPlaceholder,
+                            placeholder: text.gitUserEmailPlaceholder,
                             onChange: updateField("gitUserEmail"),
                         }),
                         h("p", { className: "gha-hint" }, text.gitIdentityHint),

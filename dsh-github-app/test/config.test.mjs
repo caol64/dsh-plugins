@@ -91,32 +91,33 @@ test("parseStoredConfig rejects corrupt, wrong-version and invalid documents", (
     assert.equal(path.isAbsolute(parsed.privateKeyPath), true);
     assert.equal(parsed.gitUserName, "");
     assert.equal(parsed.gitUserEmail, "");
-    assert.equal(parsed.appName, "");
 
     const withIdentity = parseStoredConfig({
         ...valid,
-        appName: " my-app ",
-        gitUserName: " my-app[bot] ",
-        gitUserEmail: " 123+my-app[bot]@users.noreply.github.com ",
+        gitUserName: " Lei ",
+        gitUserEmail: " lei@example.com ",
     });
-    assert.equal(withIdentity.appName, "my-app");
-    assert.equal(withIdentity.gitUserName, "my-app[bot]");
-    assert.equal(withIdentity.gitUserEmail, "123+my-app[bot]@users.noreply.github.com");
+    assert.equal(withIdentity.gitUserName, "Lei");
+    assert.equal(withIdentity.gitUserEmail, "lei@example.com");
+
+    const nameOnly = parseStoredConfig({ ...valid, gitUserName: "Lei" });
+    assert.equal(nameOnly.gitUserName, "Lei");
+    assert.equal(nameOnly.gitUserEmail, "");
+    const emailOnly = parseStoredConfig({ ...valid, gitUserEmail: "lei@example.com" });
+    assert.equal(emailOnly.gitUserName, "");
+    assert.equal(emailOnly.gitUserEmail, "lei@example.com");
 
     assert.throws(() => parseStoredConfig(null), /结构不正确/u);
     assert.throws(() => parseStoredConfig({ ...valid, version: 2 }), /版本不受支持/u);
     assert.throws(() => parseStoredConfig({ ...valid, appId: "abc" }), /字段无效/u);
     assert.throws(() => parseStoredConfig({ ...valid, apiBase: "ftp://x" }), /字段无效/u);
-    assert.throws(() => parseStoredConfig({ ...valid, gitUserName: "only-name" }), /同时填写/u);
-    assert.throws(() => parseStoredConfig({ ...valid, gitUserName: "x", gitUserEmail: "not-an-email" }), /邮箱格式非法/u);
-    assert.throws(() => parseStoredConfig({ ...valid, appName: "my app" }), /App name 格式非法/u);
+    assert.throws(() => parseStoredConfig({ ...valid, gitUserEmail: "not-an-email" }), /邮箱格式非法/u);
 });
 
 test("normalizeSettingsInput validates fields, optional git identity and rejects unknown keys", () => {
     const normalized = normalizeSettingsInput({
         appId: " 1 ",
         installationId: " 2 ",
-        appName: " my-app ",
         privateKeyPath: "~/key.pem",
         apiBase: "",
     });
@@ -125,41 +126,35 @@ test("normalizeSettingsInput validates fields, optional git identity and rejects
         installationId: "2",
         privateKeyPath: path.resolve(path.join(process.env.HOME ?? "", "key.pem")),
         apiBase: DEFAULT_API_BASE,
-        appName: "my-app",
         gitUserName: "",
         gitUserEmail: "",
     });
     const withIdentity = normalizeSettingsInput({
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: "~/key.pem",
         apiBase: "",
-        gitUserName: " my-app[bot] ",
-        gitUserEmail: " 123+my-app[bot]@users.noreply.github.com ",
+        gitUserName: " Lei ",
+        gitUserEmail: " lei@example.com ",
     });
-    assert.equal(withIdentity.gitUserName, "my-app[bot]");
-    assert.equal(withIdentity.gitUserEmail, "123+my-app[bot]@users.noreply.github.com");
-    assert.throws(
-        () =>
-            normalizeSettingsInput({
-                appId: "1",
-                installationId: "2",
-                appName: "",
-                privateKeyPath: "~/key.pem",
-            }),
-        /App name.*不能为空/u,
-    );
-    assert.throws(
-        () =>
-            normalizeSettingsInput({
-                appId: "1",
-                installationId: "2",
-                appName: "not a slug",
-                privateKeyPath: "~/key.pem",
-            }),
-        /App name 格式非法/u,
-    );
+    assert.equal(withIdentity.gitUserName, "Lei");
+    assert.equal(withIdentity.gitUserEmail, "lei@example.com");
+    const nameOnly = normalizeSettingsInput({
+        appId: "1",
+        installationId: "2",
+        privateKeyPath: "~/key.pem",
+        gitUserName: "Lei",
+    });
+    assert.equal(nameOnly.gitUserName, "Lei");
+    assert.equal(nameOnly.gitUserEmail, "");
+    const emailOnly = normalizeSettingsInput({
+        appId: "1",
+        installationId: "2",
+        privateKeyPath: "~/key.pem",
+        gitUserEmail: "lei@example.com",
+    });
+    assert.equal(emailOnly.gitUserName, "");
+    assert.equal(emailOnly.gitUserEmail, "lei@example.com");
     assert.throws(() => normalizeSettingsInput([]), /必须是对象/u);
     assert.throws(() => normalizeSettingsInput({ appId: "1", extra: true }), /未知的设置字段/u);
     assert.throws(() => normalizeSettingsInput({ appId: "x", installationId: "2", privateKeyPath: "~/k" }), /APP_ID/u);
@@ -168,31 +163,7 @@ test("normalizeSettingsInput validates fields, optional git identity and rejects
             normalizeSettingsInput({
                 appId: "1",
                 installationId: "2",
-                appName: "my-app",
                 privateKeyPath: "~/k",
-                gitUserName: "only-name",
-            }),
-        /同时填写/u,
-    );
-    assert.throws(
-        () =>
-            normalizeSettingsInput({
-                appId: "1",
-                installationId: "2",
-                appName: "my-app",
-                privateKeyPath: "~/k",
-                gitUserEmail: "a@b.example",
-            }),
-        /同时填写/u,
-    );
-    assert.throws(
-        () =>
-            normalizeSettingsInput({
-                appId: "1",
-                installationId: "2",
-                appName: "my-app",
-                privateKeyPath: "~/k",
-                gitUserName: "x",
                 gitUserEmail: "bad email",
             }),
         /邮箱格式非法/u,
@@ -244,11 +215,10 @@ test("loadAppConfig reports missing, corrupt and valid configurations", async (t
     const config = {
         appId: "1",
         installationId: "2",
-        appName: "my-app",
         privateKeyPath: key.privatePath,
         apiBase: DEFAULT_API_BASE,
-        gitUserName: "my-app[bot]",
-        gitUserEmail: "123+my-app[bot]@users.noreply.github.com",
+        gitUserName: "Lei",
+        gitUserEmail: "lei@example.com",
     };
     await store.writeConfig(config);
     assert.deepEqual(await loadAppConfig(store), config);

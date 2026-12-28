@@ -90,10 +90,12 @@ export function buildChildEnv(baseEnv, { token, tokenFile, askpass, apiBase, ide
         GIT_MERGE_AUTOEDIT: "no",
         GITHUB_APP_TOKEN_FILE: tokenFile,
     };
-    if (identity?.name && identity?.email) {
+    if (identity?.name) {
         env.GIT_AUTHOR_NAME = identity.name;
-        env.GIT_AUTHOR_EMAIL = identity.email;
         env.GIT_COMMITTER_NAME = identity.name;
+    }
+    if (identity?.email) {
+        env.GIT_AUTHOR_EMAIL = identity.email;
         env.GIT_COMMITTER_EMAIL = identity.email;
     }
     const configs = [["credential.helper", ""], ...sshToHttpsConfig(apiBase)];

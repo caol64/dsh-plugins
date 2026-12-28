@@ -17,7 +17,6 @@ import { defineTool } from "@deepseek-ai/dsh-tools";
 import { pruneExpiredTokenCache } from "./src/cache.mjs";
 import { loadAppConfig, resolveScope } from "./src/config.mjs";
 import { runWithToken } from "./src/exec.mjs";
-import { resolveGitIdentity } from "./src/identity.mjs";
 import { createSettingsRoute, SETTINGS_ROUTE } from "./src/settings-route.mjs";
 import { createStore, resolveStoreDir } from "./src/store.mjs";
 import { createTokenManager } from "./src/token.mjs";
@@ -161,7 +160,6 @@ export function apply(ctx, rawConfig = {}) {
         apiTimeoutMs: config.apiTimeoutMs,
         logger,
     });
-    const gitIdentityCache = new Map();
 
     const sweepTokenCache = async () => {
         try {
@@ -206,12 +204,6 @@ export function apply(ctx, rawConfig = {}) {
             async execute(args, exec) {
                 const appConfig = await loadAppConfig(store);
                 const scope = resolveScope(args);
-                const gitIdentity = await resolveGitIdentity({
-                    appConfig,
-                    cache: gitIdentityCache,
-                    timeoutMs: config.apiTimeoutMs,
-                    signal: exec?.signal,
-                });
                 const cwd = await resolveWorkingDirectory(ctx, args, exec, logger);
                 return runWithToken({
                     command: args.command,
@@ -223,7 +215,10 @@ export function apply(ctx, rawConfig = {}) {
                     tokenManager,
                     timeoutMs: config.execTimeoutMs,
                     maxOutputChars: config.maxOutputChars,
-                    gitIdentity,
+                    gitIdentity: {
+                        name: appConfig.gitUserName,
+                        email: appConfig.gitUserEmail,
+                    },
                 });
             },
             isConcurrencySafe: () => true,

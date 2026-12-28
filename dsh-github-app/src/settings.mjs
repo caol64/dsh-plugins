@@ -102,9 +102,6 @@ export function createSettingsOperations({
         const checked = await inspectPrivateKeyFile(config.privateKeyPath);
         const warnings = [
             ...extraWarnings,
-            ...(config.appName === ""
-                ? ["App name（GitHub App slug）未填写；请填写后保存（用于生成默认 Git 提交身份）。"]
-                : []),
             ...(checked.ok ? checked.warnings : [checked.error]),
         ];
         return {
@@ -114,7 +111,6 @@ export function createSettingsOperations({
             location: described.location,
             appId: config.appId,
             installationId: config.installationId,
-            appName: config.appName,
             privateKeyPath: config.privateKeyPath,
             apiBase: config.apiBase,
             gitUserName: config.gitUserName,
@@ -130,7 +126,7 @@ export function createSettingsOperations({
         /**
          * Validate and persist a settings submission. The private key path must
          * point to an existing readable file; its contents are not copied.
-         * @param {unknown} input - `{ appId, installationId, appName, privateKeyPath, apiBase, gitUserName, gitUserEmail }`.
+         * @param {unknown} input - `{ appId, installationId, privateKeyPath, apiBase, gitUserName, gitUserEmail }`.
          * @returns {Promise<object>} updated view.
          */
         async save(input) {

@@ -11,7 +11,7 @@
 ```
 index.mjs              Host 薄入口：name / inject / Config；创建 store 与 token manager；注册 github_app_exec；经 connection 挂设置路由
 client.js              Client 半：window.__ModuleLoader__ 懒工厂；settings.section 页面（Settings → GitHub App）；只 require("react")
-src/config.mjs         字段校验（App ID / Installation ID / App name / API base / 私钥路径 / Git 提交身份）、scope 归一化、读取 store 配置
+src/config.mjs         字段校验（App ID / Installation ID / API base / 私钥路径 / 可选 Git 用户名/邮箱）、scope 归一化、读取 store 配置
 src/store.mjs          插件自有存储：<DSH_HOME>/storages/dsh-github-app/{config.json,tokens/}，0700/0600，原子写
 src/settings.mjs       Host 设置操作 settings / save / clear；视图含非私钥字段与不含 token 的缓存摘要；不读取私钥内容
 src/settings-route.mjs 唯一 Host 路由 POST /api/dsh-github-app/settings（exact Fetch route）
@@ -19,7 +19,6 @@ src/jwt.mjs            RS256 JWT（node:crypto，无 openssl 子进程）
 src/cache.mjs          按作用域缓存的 installation token：键哈希、校验、原子写、自动清理（pruneExpiredTokenCache）、设置页缓存摘要（readTokenCacheStatus）
 src/token.mjs          缓存命中/刷新、single-flight、GitHub API 调用与错误映射（只暴露 getToken）
 src/exec.mjs           子进程注入 token（GH_TOKEN/GITHUB_TOKEN/GIT_ASKPASS/…）、Git 提交身份、SSH→HTTPS 重写、-m 提示、临时 askpass、截断、进程组取消、清理
-src/identity.mjs       解析 Git 提交身份：显式姓名/邮箱，或按 appName 查 /users/<appName>[bot] 生成 bot 默认身份并缓存
 src/tool.mjs           github_app_exec 的 VALUE SCHEMA DSL 参数/输出 schema、描述、render 与展示文案
 locale/{zh,en}.json    插件列表页 meta.title / meta.description（不进模型上下文）
 icon.svg               原创 36×36 密钥图标（不复用 GitHub 商标）
@@ -27,7 +26,7 @@ scripts/dev.sh         薄壳：把参数转给仓库根的共享自测脚本 ..
 docs/DEVELOPMENT-LOG.md  设计决策与踩坑（改设计前先读）
 ```
 
-依赖方向单向：`index → {config, store, settings-route, token, exec, identity, tool}`；`settings-route → settings → {config, cache, store}`；`token → {jwt, cache}`；`settings.mjs` / `token.mjs` / `exec.mjs` / `identity.mjs` 均不依赖宿主服务（宿主服务只在 `index.mjs` 通过守卫读取）。
+依赖方向单向：`index → {config, store, settings-route, token, exec, tool}`；`settings-route → settings → {config, cache, store}`；`token → {jwt, cache}`；`settings.mjs` / `token.mjs` / `exec.mjs` 均不依赖宿主服务（宿主服务只在 `index.mjs` 通过守卫读取）。
 
 ## 2. 命令
 
@@ -60,9 +59,9 @@ dsh plugin --profile web add "$HOME/work/projects/dsh-plugins/dsh-github-app"
 4. **Host `inject` 只能有 `tools`**：`i18n`、`workingDirectory`、`effect`、`logger` 经 `ctx.get` 守卫读取；`connection` 用 `ctx.inject(["connection"], …)` 等待，不进 `inject`（headless 无 web carrier 时工具仍要能注册）。Client 半 `inject` 是 `["slots", "locale"]`。
 5. **设置页路由契约固定**：`POST /api/dsh-github-app/settings`，`op` 只有 `settings` / `save` / `clear`；返回 `cache-control: no-store`；只传非私钥的设置字段与不含 token 的 `tokenCache` 摘要（作用域、到期/剩余时间、是否有效、错误）；错误映射带稳定 `code` 与安全 `message`。不要改成 RPC/多路由。
 6. **Client 半只能 `require` 平台种子**：`client.js` 只 `require("react")`，不得 `require("host"|"locale"|"styles"|...)`；`locale` 是服务（`ctx.locale.getSnapshot()/subscribe()/register()`，没有 `getLocale()`）；样式经 `ctx.effect` 插 `<style>`。注册项必须是 `(ownerProps) => renderPageSafely(ownerProps, ctx)` 返回**元素树**，绝不能返回函数（否则 React 报 “Functions are not valid as a React child” 整页空白）；页面渲染包 try/catch 让错误可见。渲染证明必须用真实 `react` + `react-dom/server`（`test/client-render.test.mjs`）。
-7. **`github_app_exec` 安全与非交互**：`command` 是 argv 数组，`spawn` 不经 shell，且以 `detached: true` 让子进程成为进程组组长；token 只通过临时目录（`0700`）里的 `0600` 文件和 `0700` askpass 传给子进程，注入 `GH_TOKEN`/`GITHUB_TOKEN`/`GIT_ASKPASS`/`GIT_ASKPASS_REQUIRE=force`/`GIT_TERMINAL_PROMPT=0`/`GIT_EDITOR=:`/`GIT_SEQUENCE_EDITOR=:`/`GIT_MERGE_AUTOEDIT=no`，追加 `GIT_CONFIG_*` 空 `credential.helper` 及 GitHub SSH→HTTPS `url.<https>/.insteadOf`（仅子进程，按 apiBase host；非 https 不加），并注入 `resolveGitIdentity()` 解析出的 Git 提交身份（显式姓名/邮箱或 App bot 默认值）到 `GIT_AUTHOR_NAME/EMAIL`、`GIT_COMMITTER_NAME/EMAIL`（不改本机 git config）；`finally` 必须清理临时目录；仅 POSIX（Windows 明确报错）；非零退出码作为数据返回不抛错；**命令执行必须有 `execTimeoutMs` 超时**（默认 120000 ms）。abort/timeout 必须向**整个进程组**发 SIGTERM→2s SIGKILL（`process.kill(-child.pid, …)`），并在 SIGKILL 宽限后再加硬兜底定时器强制 settle，不能只等 `close` 事件（git 的编辑器或其他孙进程可能继承 stdout/stderr 管道并永久阻塞 `close`）；分别返回 `AbortError` / 超时错误。
+7. **`github_app_exec` 安全与非交互**：`command` 是 argv 数组，`spawn` 不经 shell，且以 `detached: true` 让子进程成为进程组组长；token 只通过临时目录（`0700`）里的 `0600` 文件和 `0700` askpass 传给子进程，注入 `GH_TOKEN`/`GITHUB_TOKEN`/`GIT_ASKPASS`/`GIT_ASKPASS_REQUIRE=force`/`GIT_TERMINAL_PROMPT=0`/`GIT_EDITOR=:`/`GIT_SEQUENCE_EDITOR=:`/`GIT_MERGE_AUTOEDIT=no`，追加 `GIT_CONFIG_*` 空 `credential.helper` 及 GitHub SSH→HTTPS `url.<https>/.insteadOf`（仅子进程，按 apiBase host；非 https 不加），并按设置里的可选 Git 用户名/邮箱分别注入 `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME` 与 `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL`（字段留空时不设置对应环境变量，由本机 `git.config` 提供默认值；不改本机 git config）；`finally` 必须清理临时目录；仅 POSIX（Windows 明确报错）；非零退出码作为数据返回不抛错；**命令执行必须有 `execTimeoutMs` 超时**（默认 120000 ms）。abort/timeout 必须向**整个进程组**发 SIGTERM→2s SIGKILL（`process.kill(-child.pid, …)`），并在 SIGKILL 宽限后再加硬兜底定时器强制 settle，不能只等 `close` 事件（git 的编辑器或其他孙进程可能继承 stdout/stderr 管道并永久阻塞 `close`）；分别返回 `AbortError` / 超时错误。
    - **编辑器/缺少消息报错处理**：非零退出且 stderr 匹配 `no tag message?`、`Aborting commit due to empty commit message`、`problem with the editor` 时，`editorHintFor()` 在 stderr 末尾追加“请传入 `-m <message>`”提示。插件不针对任何外部交互式工具做专用逻辑或文档，也不修改用户的 Git 配置；这类工具（或 Git 自身）挂起时只依靠通用超时、进程组终止和硬 settle 兜底。
-8. **模型可见的工具只有 `github_app_exec`**：不要再加回返回明文 token 或查询状态的工具；token 只在 `exec` 内部使用。设置页 `tokenCache` 摘要、错误消息、日志、工具输出均不得包含 token 值；私钥内容同样不得出现。App name 只用于默认提交身份解析，不得用于拼接/泄露凭据。
+8. **模型可见的工具只有 `github_app_exec`**：不要再加回返回明文 token 或查询状态的工具；token 只在 `exec` 内部使用。设置页 `tokenCache` 摘要、错误消息、日志、工具输出均不得包含 token 值；私钥内容同样不得出现。插件不得拼接或推导 Git 用户名/邮箱，也不得为默认身份查询 GitHub API。
 9. **`index.mjs` 保持薄**：业务逻辑放 `src/`；入口抛异常会让插件激活失败。工具 schema 用 VALUE SCHEMA DSL：`required: true` 放属性上、`object` 必须显式 `additionalProperties: true|false`。
 10. **不注册 skill**；不新增运行时依赖（宿主 peer 由 `peerDependencies` + `devDependencies` 声明：cordis `^4.2.0`、dsh-agent/dsh-tools `^0.3.0-rc.2 || ^0.4.0-rc.1`、schemastery `^3.20.0`；devDependencies 按 0.4.0-rc.1 验证）。测试页面用 react/react-dom 仅作 devDependency。
 
@@ -76,14 +75,9 @@ dsh plugin --profile web add "$HOME/work/projects/dsh-plugins/dsh-github-app"
 - 缓存自动清理由 `pruneExpiredTokenCache(tokensDir, { nowMs })` 执行，返回 `{ removed: [{ file, reason }], errors: [{ file, error }] }`（`reason` 为 `expired` / `invalid` / `stale-temp`）；目录不存在返回空结果，不抛错。清理不会删除非 `token-*.json` / `.token.*.tmp` 文件或目录项。
 - 设置页 `tokenCache` 摘要由 `readTokenCacheStatus(store.tokensDir, { refreshBufferSeconds, nowMs })` 生成：`entries` 每项含 `file`、`repositories`、`permissions`、`repositorySelection`、`expiresAt`、`fetchedAt`、`remainingSeconds`、`valid`（`remaining_seconds > refreshBufferSeconds` 才算有效）；`errors` 记录损坏缓存文件与错误。`repositories: []` 表示全部已安装仓库，`permissions: {}` 表示 App 默认权限；摘要永不包含 token 值。
 - 设置页路由创建时把 `refreshBufferSeconds` 传给 `createSettingsRoute`，保证"需刷新"判定与实际 token 刷新阈值一致。
-- 设置页保存的字段：`appId`、`installationId`、`appName`、`privateKeyPath`、`apiBase`、`gitUserName`、`gitUserEmail`；`apiBase` 留空表示默认 `https://api.github.com`；私钥权限过宽时在 `warnings` 中提示 `chmod 600`。
-  - `appName`：**保存时必填**，必须是 GitHub App slug（`/^[A-Za-z0-9][A-Za-z0-9._-]*$/u`，不含 `[bot]`）；用于生成默认 Git 提交身份。`parseStoredConfig` 为兼容旧配置允许缺失/为空，视图会 warning 提示补填；不要把它改成解析时硬失败。
-  - `gitUserName` / `gitUserEmail` 可选且必须同时为空或同时非空；`gitUserName` 单行、`gitUserEmail` 为单行 `a@b` 形式；两者写入 `config.json`（版本仍为 1）。
-- Git 提交身份解析（`src/identity.mjs` 的 `resolveGitIdentity`）：
-  1. `gitUserName` + `gitUserEmail` 都非空 → 直接使用（不查 API）；
-  2. 都为空且 `appName` 非空 → 默认 bot 身份 `<appName>[bot]` 与 `<bot-user-id>+<appName>[bot]@users.noreply.github.com`；`<bot-user-id>` 通过公开 `GET {apiBase}/users/<appName>[bot]` 解析，在插件进程内 Map 按 apiBase+appName 缓存；查询失败要给出可行动错误并提示可在设置页手动填邮箱；
-  3. 都为空且 `appName` 为空（旧配置）→ 返回空 identity，不覆盖本机 Git 配置。
-  只在 `github_app_exec` 子进程里通过 `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 注入（`GIT_AUTHOR_*` 覆盖新提交作者，`GIT_COMMITTER_*` 覆盖提交者/tagger）；不修改 `~/.gitconfig`。设置页占位提示随 `appName` 动态变化为 `<app-name>[bot]` / `<bot-user-id>+<app-name>[bot]@users.noreply.github.com`。
+- 设置页保存的字段：`appId`、`installationId`、`privateKeyPath`、`apiBase`、`gitUserName`、`gitUserEmail`；`apiBase` 留空表示默认 `https://api.github.com`；私钥权限过宽时在 `warnings` 中提示 `chmod 600`。
+  - `gitUserName` / `gitUserEmail` 完全可选且彼此独立（可只填一个、都填或都留空）；`gitUserName` 为单行文本、`gitUserEmail` 为单行 `a@b` 形式；两者写入 `config.json`（版本仍为 1）。插件必须原样使用用户输入，不得拼接、推导或通过 GitHub API 解析；旧配置中可能遗留的其它字段在读取时忽略。
+  - 留空字段不设置对应环境变量：`GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME` 仅在 `gitUserName` 非空时注入，`GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL` 仅在 `gitUserEmail` 非空时注入；缺失部分由本机 `git.config` 的 `user.name` / `user.email` 提供默认值。只影响 `github_app_exec` 子进程，不修改 `~/.gitconfig`。
 - SSH→HTTPS 重写只对 `https` 的 apiBase 生效：默认 `api.github.com` → `github.com`，其他 host 使用 apiBase 的 hostname；重写 `git@<host>:`、`ssh://git@<host>/`、`ssh://git@<host>:22/`。不覆盖 `~/.ssh/config` 别名、非 22 端口或非 GitHub host；只改子进程环境，不写 `.git/config`。
 
 ## 5. 改动后同步
