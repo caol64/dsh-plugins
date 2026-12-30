@@ -1,6 +1,6 @@
 {
   "name": "dsh-github-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DeepSeek Harness plugin that issues scoped, short-lived GitHub App installation tokens, caches them in its own store, runs gh/git commands with a token injected, and provides a GitHub App settings page.",
   "type": "module",
   "main": "index.mjs",
@@ -61,7 +61,10 @@
     },
     "client": {
       "platform": "web",
-      "immediately": true
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     },
     "tools": [
       "github_app_exec"

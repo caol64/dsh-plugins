@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "GitHub App 令牌",
-    "description": "按仓库与权限范围签发短时效 GitHub App 安装令牌，并在注入令牌的环境中执行 gh / git 命令；设置保存在插件自己的目录中，私钥只保存路径。"
+    "description": "按仓库与权限范围签发短时效 GitHub App 安装令牌，并在注入令牌的环境中执行 gh / git 命令。"
   }
 }

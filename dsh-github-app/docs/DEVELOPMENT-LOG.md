@@ -12,17 +12,17 @@
 - `status`：查看配置与缓存状态，不输出明文 token；
 - `exec`：把 token 注入 `GH_TOKEN` / `GITHUB_TOKEN` / 临时 `GIT_ASKPASS` 等环境变量后执行命令，不修改 `~/.gitconfig`。
 
-在 DSH 中初版映射为三个原生工具（`github_app_token`、`github_app_status`、`github_app_exec`）。评审后认为模型只需要 `github_app_exec`：token 只在子进程内部使用更安全、更少工具选择歧义；`token` 子命令不再暴露，`status` 信息移到 Settings → GitHub App 设置页（配置表单 + 令牌缓存摘要）。因此当前模型工具只有 `github_app_exec`。
+在 DSH 中初版映射为三个原生工具（`github_app_token`、`github_app_status`、`github_app_exec`）。评审后认为模型只需要 `github_app_exec`：token 只在子进程内部使用更安全、更少工具选择歧义；`token` 子命令不再暴露，`status` 信息移到插件详情页的配置页（现为 Plugins → GitHub App → Settings；配置表单 + 令牌缓存摘要，4.9）。因此当前模型工具只有 `github_app_exec`。
 
 ## 2. 模块职责
 
 每个文件只有一个理由存在：
 
-- `index.mjs`：Host 薄入口。声明 `name="github-app"`、`inject=["tools"]`、`Config`（Schemastery），创建 store/token manager，注册 `github_app_exec`，经 `ctx.inject(["connection"], ...)` 挂设置路由。可选服务（`i18n`、`logger`、`workingDirectory`、`effect`）通过 `ctx.get` 守卫读取。
-- `client.js`：Client 半。`window.__ModuleLoader__.load({ id: "dsh-github-app", factory(require) { ... } })`，只 `require("react")`；`inject: ["slots", "locale"]`；注册 `settings.section`（id `github-app`，order 30）。
-- `src/config.mjs`：字段校验与归一化（App ID / Installation ID / API base / 私钥路径）、仓库/权限 scope 归一化、从 store 加载配置。
-- `src/store.mjs`：插件自有存储（`<DSH_HOME>/storages/dsh-github-app/`），`config.json` 与 `tokens/`，0700/0600、原子写。
-- `src/settings.mjs`、`src/settings-route.mjs`：设置操作（settings/save/clear）与唯一 exact Fetch 路由。
+- `index.mjs`：Host 薄入口。声明 `name="github-app"`、`inject=["tools"]`、`Config`（Schemastery，6 个 App 字段为 volatile），创建 store/token manager，注册 `github_app_exec`，经 `ctx.inject(["connection"], ...)` 挂运行期状态路由。可选服务（`i18n`、`logger`、`workingDirectory`、`effect`）通过 `ctx.get` 守卫读取。
+- `client.js`：Client 半。`window.__ModuleLoader__.load({ id: "dsh-github-app", factory(require) { ... } })`，只 `require("react")`；`inject: ["slots", "locale", "configForms"]`；注册 `plugins.bundle.config`（key 为包名 `dsh-github-app`），用 `configForms` 编辑 App 字段，令牌缓存走同源 Fetch。
+- `src/config.mjs`：字段校验与归一化（App ID / Installation ID / API base / 私钥路径）、仓库/权限 scope 归一化、读取 live Config 与旧版 `config.json` 回退。
+- `src/store.mjs`：插件自有存储（`<DSH_HOME>/storages/dsh-github-app/`），`tokens/` 与旧版 `config.json`，0700/0600、原子写。
+- `src/settings.mjs`、`src/settings-route.mjs`：运行期操作（settings/clear/clear-legacy）与唯一 exact Fetch 路由。
 - `src/jwt.mjs`：RS256 JWT 签发（`node:crypto`）。
 - `src/cache.mjs`：作用域缓存文件路径、条目校验、有效期判断、原子写。
 - `src/token.mjs`：缓存命中/刷新、single-flight、GitHub API 请求与错误映射；只暴露 `getToken`。
@@ -34,29 +34,29 @@
 
 ## 3. 关键设计决策
 
-### 3.1 设置页 + 插件自有存储，取代 `config.env`
+### 3.1 设置页 + 配置/缓存分离，取代 `config.env`
 
 - 用户要求：不再使用 `config.env`；新增设置页/凭据存储；`PRIVATE_KEY_PATH` 仍只保存路径；与 `dsh-zhihu-global-search` 一样把凭据数据放在插件自己的目录内。
-- 因此 `APP_ID`、`INSTALLATION_ID`、`PRIVATE_KEY_PATH`、`GITHUB_API_BASE` 统一由 **Settings → GitHub App** 编辑，存于 `<DSH_HOME>/storages/dsh-github-app/config.json`。
+- 因此 `APP_ID`、`INSTALLATION_ID`、`PRIVATE_KEY_PATH`、`GITHUB_API_BASE` 统一由插件详情页（**Plugins → GitHub App → Settings**）编辑。2026-12-30 之后它们改为 **volatile Cordis Config**，经 `configForms` 写 profile 的 `cordis.patch.yml`；早期 `config.json` 只作为全空配置时的回退，旧设置会在页面首次加载时预填，保存成功后自动删除。
 - **不读取四者的环境变量**，也不读取 `config.env`；设置页是唯一配置来源（`DSH_HOME` 只用于定位默认存储根）。这避免半隐藏的配置覆盖，让设置页反映真实生效值。
-- `PRIVATE_KEY_PATH` 只保存路径字符串（保存时展开 `~` 并规范化为绝对路径）。私钥文件内容永不进入 `config.json`、浏览器路由、日志或工具输出；保存时只做 `stat`/`access` 检查（存在、可读、普通文件）。权限过宽会在视图 `warnings` 中提示 `chmod 600`，不阻止保存。
-- 清除设置时删除 `config.json` 与 `tokens/`（让缓存的安装令牌一并失效），但**不删除用户的私钥文件**。
+- `PRIVATE_KEY_PATH` 只保存路径字符串（运行时展开 `~`）。私钥文件内容永不进入 Cordis Config、旧 `config.json`、浏览器路由、日志或工具输出；Host 只做 `stat`/`access` 检查并在页面 warning 中提示缺失/权限过宽，不阻止保存。
+- 清除令牌缓存只删除 `tokens/`，不删除 Cordis 配置与旧版 `config.json`，也**不删除用户的私钥文件**；旧 `config.json` 只在成功保存 native Config 后由 `clear-legacy` 清理。
 
 ### 3.2 存储目录与权限
 
 - 目录：`<DSH_HOME>/storages/dsh-github-app/`；`DSH_HOME` 缺省时 `~/.dsh`；`storeDir` 插件配置可覆盖整个目录（测试/多实例）。
-- `config.json`：`0600`，原子写（同目录临时文件 `wx` + `chmod 0600` + `rename` + 失败清理临时文件）。
+- 旧版 `config.json`：`0600`，原子写（同目录临时文件 `wx` + `chmod 0600` + `rename` + 失败清理临时文件）；当前只读回退与迁移。
 - `tokens/token-<hash>.json`：`0600`，`tokens/` 目录 `0700`。
 - 写入前 `mkdir(..., mode: 0700)` 后**显式 chmod**：`mkdir` 的 mode 受 umask 影响，且对已存在目录不生效。
-- 文件缺失 = 未配置；损坏 JSON、非对象、版本不符、字段非法 = **错误**，由 `loadAppConfig` 附加可行动提示（Settings → GitHub App），不能静默当成未配置。
+- 旧版 `config.json` 缺失 = 无回退；损坏 JSON、非对象、版本不符、字段非法 = **错误**，由 `loadConfiguredAppConfig` 附加可行动提示（Plugins → GitHub App → Settings），不能静默当成未配置。
 
-### 3.3 设置页：Host 路由 + Client 半
+### 3.3 设置页：native Config 表单 + 运行期状态路由
 
-- Host 路由固定 `POST /api/dsh-github-app/settings`，body `{ op: "settings" | "save" | "clear", value? }`，响应带 `cache-control: no-store`；`save` 的 `value` 为 `{ appId, installationId, privateKeyPath, apiBase }`。
-- 校验错误返回 `400`（`code: "invalid-settings"`），存储 I/O 错误 `500`（`store-failed`），无存储 `503`（`store-unavailable`），解析错误 `400`（`bad-request`）。
-- 设置视图返回非私钥字段（App ID、Installation ID、私钥路径、API Base）供页面回填，以及 `location`、`warnings`、`failed/error`。**私钥内容与 token 永不经过路由**。
+- App 字段由 Schemastery `Config` 的 `.volatile()` 暴露给 DSH；Client 用 `ctx.configForms.get("github-app")` 读写，`whileServed` 包装 `plugins.bundle.config` 注册。页面只提交改动字段（`mutate(ops, revision)`），由 Host 校验并写 profile patch，**不重载插件**；运行时每次工具调用读 `.get()`。
+- 运行期路由固定 `POST /api/dsh-github-app/settings`，body `{ op: "settings" | "clear" | "clear-legacy" }`，响应带 `cache-control: no-store`。它只返回令牌缓存摘要、旧版 `config.json` 的迁移信息、warnings 与 `configured`；**App 设置与私钥内容永不经过该路由**。
+- 存储 I/O 错误 `500`（`store-failed`），无存储 `503`（`store-unavailable`），解析错误 `400`（`bad-request`）。
 - 路由通过 `ctx.inject(["connection"], ...)` 在 web carrier 上挂载；`connection` 不进 `inject`，所以 headless 宿主仍能激活插件并注册工具。
-- Client 半遵循 `dsh-zhihu-global-search` 踩坑总结：只 `require("react")` 平台种子；`ctx.locale` 是服务（`getSnapshot()/subscribe()/register()`，没有 `getLocale()`）；样式用 `ctx.effect` 插入 `<style>`；注册 `settings.section` 的条目必须是 `(ownerProps) => renderPageSafely(ownerProps, ctx)` 返回**元素树**（返回函数会整页空白）；页面渲染包 try/catch 显示错误；可见文案走 locale（zh-CN + en）。
+- Client 半遵循 `dsh-zhihu-global-search` 踩坑总结：只 `require("react")` 平台种子；`ctx.locale` 与 `ctx.configForms` 是服务；样式用 `ctx.effect` 插入 `<style>`；注册配置页（`plugins.bundle.config`）的条目必须是 `(ownerProps) => renderPageSafely(ownerProps, ctx, form)` 返回**元素树**（返回函数会整页空白）；页面渲染包 try/catch 显示错误；可见文案走 locale（zh-CN + en）。
 - 测试用仅解析平台种子的 `require` 加载 factory，再用真实 `react` + `react-dom/server` 渲染断言，防止“注册成功但页面空白”。
 
 ### 3.4 RS256 JWT：`node:crypto` 取代 `openssl`
@@ -99,8 +99,8 @@
 ### 3.8 设置页的令牌缓存摘要
 
 - `src/cache.mjs` 增加 `readTokenCacheStatus(tokensDir, { refreshBufferSeconds, nowMs })`：扫描 `tokens/token-*.json`，返回 `{ directory, entries, errors }`。每个 entry 只含 `file`、`repositories`、`permissions`、`repositorySelection`、`expiresAt`、`fetchedAt`、`remainingSeconds`、`valid`；**不包含 token**。损坏文件进入 `errors`。
-- `createSettingsOperations({ store, refreshBufferSeconds, now })` 把该摘要作为 `tokenCache` 加入 `settings` / `save` / `clear` 的视图；`createSettingsRoute` 与 `index.mjs` 把 `config.refreshBufferSeconds` 透传下去，使页面“需刷新”的判定与实际 token 刷新阈值一致。
-- `client.js` 在设置表单下方渲染“令牌缓存”区：每条列出有效性徽标、仓库范围、权限范围、到期时间、剩余时间；损坏缓存显示错误；提供“刷新状态”按钮（只重新读取 settings，不覆盖正在编辑的草稿）。文案 zh-CN / en 均有。
+- `createSettingsOperations({ store, getAppConfig, refreshBufferSeconds, now })` 把该摘要作为 `tokenCache` 加入 `settings` / `clear` / `clear-legacy` 的视图；`createSettingsRoute` 与 `index.mjs` 把 `config.refreshBufferSeconds` 与 live app-config getter 透传下去，使页面“需刷新”的判定与实际 token 刷新阈值一致。
+- `client.js` 在 Config 表单下方渲染“令牌缓存”区：每条列出有效性徽标、仓库范围、权限范围、到期时间、剩余时间；损坏缓存显示错误；提供“刷新状态”与“清除令牌缓存”按钮。文案 zh-CN / en 均有。
 - 旧 `tokenManager.status()` 已删除，避免内部保留一条会返回 status 的模型工具路径；缓存摘要只服务设置页。
 - 任何时刻缓存摘要、页面、错误和日志都不得包含 token 值；测试断言 `JSON.stringify(summary)` 与设置视图不包含缓存中的 token。
 
@@ -134,20 +134,21 @@
 ### 3.12 Git 提交身份与 SSH→HTTPS 重写
 
 - 背景：本机已登录 `git` / `gh` 时，`github_app_exec` 的 token 只影响 HTTPS/API 认证；SSH remote 走本机 SSH Key，commit author/committer 来自 `user.name` / `user.email`，因此本机提交看起来仍是用户身份。服务器无登录、remote 走 HTTPS 且身份配置不同，才显示 App 身份。
-- **可选 Git 用户名/邮箱**：设置页提供 `gitUserName` / `gitUserEmail` 两个可选输入。值完全由用户填写（例如 `Your Name` / `you@example.com`），插件不拼接、不推导、不查询 GitHub API；两个字段彼此独立，都可以留空。写入 `config.json`（版本仍为 1）。
+- **可选 Git 用户名/邮箱**：设置页提供 `gitUserName` / `gitUserEmail` 两个可选输入。值完全由用户填写（例如 `Your Name` / `you@example.com`），插件不拼接、不推导、不查询 GitHub API；两个字段彼此独立，都可以留空。现在是 volatile Cordis Config（旧版 `config.json` 可作回退）。
 - **留空回退**：`github_app_exec` 仅对非空字段注入环境变量：`gitUserName` → `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME`，`gitUserEmail` → `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL`；未填的字段不设置环境变量，由本机 `git.config` 的 `user.name` / `user.email` 提供默认值。只影响子进程，不改 `~/.gitconfig`。
 - **SSH→HTTPS 自动重写**：`buildChildEnv()` 根据 `apiBase`（仅 `https`）生成 `url.https://<webHost>/.insteadOf` 的 `GIT_CONFIG_*` 条目，覆盖 `git@<host>:`、`ssh://git@<host>/`、`ssh://git@<host>:22/`；默认 api.github.com → github.com，GHE 用 apiBase 的 hostname。只作用于子进程环境，不修改仓库 remote / `.git/config`，因此用户手动 SSH 操作不受影响。
-- 设置页/Client：表单增加“Git 用户名（可选）”“Git 用户邮箱（可选）”输入框，占位 `Your Name` / `you@example.com`，提示留空沿用 `git.config`；`normalizeSettingsInput` 与 `parseStoredConfig` 校验单行与邮箱格式，不要求成对；设置视图回填非秘密字段。
+- 设置页/Client：表单增加“Git 用户名（可选）”“Git 用户邮箱（可选）”输入框，占位 `Your Name` / `you@example.com`，提示留空沿用 `git.config`；`normalizeSettingsInput` 与 `parseStoredConfig` 校验单行与邮箱格式，不要求成对。
 - 测试：`config`（可选/独立字段、邮箱格式、旧配置缺省为空）、`settings`（保存/回填/独立填写）、`exec`（全量/仅用户名/仅邮箱/留空继承的 env 注入、SSH URL 子 git 重写、GHE/http 行为）、`plugin`（显式 identity 传递）、`client-render`（用户名/邮箱输入框与占位）。早期的自动身份推导已按新设计移除。
 
 ### 3.13 DSH 0.4.0-rc.1 适配
 
 - 升级后首次 `check` 报 `Plugin dsh-github-app@0.1.0 is incompatible with dsh 0.4.0-rc.1: requirements {"engines.dsh":"^0.3.0-rc.2"}`；这是版本门禁，不是运行时 API 失败。
-- 对照当前安装的 `0.4.0-rc.1` upgrade-guide（`v0.3.0-rc.2` 至 `v0.4.0-alpha.3`）及实际依赖接口：`defineTool` 参数/输出 DSL、`ctx.tools.register`、exact Fetch 路由 `connection.fetch.register`、`settings.section` slot、`window.__ModuleLoader__.load({ id, factory })` lazy-CJS 注册、`ctx.locale` 的 `getSnapshot/subscribe/register`、`ctx.workingDirectory.ensure`、`ctx.get/inject/effect` 均保留兼容；插件没有使用 upgrade guide 列出的被移除面。
+- （注：本节的 `settings.section` 已在 4.9 迁移到 `plugins.bundle.config`；其余接口结论仍适用。）
+- 对照当前安装的 `0.4.0-rc.1` upgrade-guide（`v0.3.0-rc.2` 至 `v0.4.0-alpha.3`）及实际依赖接口：`defineTool` 参数/输出 DSL、`ctx.tools.register`、exact Fetch 路由 `connection.fetch.register`、`plugins.bundle.config` slot（原 `settings.section`，4.9 已迁移）、`window.__ModuleLoader__.load({ id, factory })` lazy-CJS 注册、`ctx.locale` 的 `getSnapshot/subscribe/register`、`ctx.workingDirectory.ensure`、`ctx.get/inject/effect` 均保留兼容；插件没有使用 upgrade guide 列出的被移除面。
 - 版本声明改为 `engines.dsh: "^0.3.0-rc.2 || ^0.4.0-rc.1"`；peer 范围改为 cordis `^4.2.0`、dsh-agent/dsh-tools `^0.3.0-rc.2 || ^0.4.0-rc.1`、schemastery `^3.20.0`；devDependencies 升级到 0.4.0-rc.1（Cordis 4.3.0、schemastery 3.21.0）并更新 lockfile。
 - 0.4 的 `ToolCallKind` 仍是 `read/edit/delete/move/search/execute/fetch/other`；原先 `presentCall` 返回的 `kind: "github"` 并不是合法值，这次改为 `kind: "execute"`（同时兼容 0.3/0.4），并补了断言。
 - 0.4 新增的 Tool `host` 模式未改变插件默认：`github_app_exec` 运行在本地宿主进程，不使用远程 execution host；这是符合插件本地私钥/store 设计的选择。
-- 验证：`pnpm test` 89/89（0.4 devDeps）；`DSH_BIN=<0.4.0-rc.1>` 与 `DSH_BIN=<0.3.0-rc.2>` 的 headless `check`/`check:installed` 均通过；两个版本的真实 Web 宿主都通过无头 Chromium 打开 Settings → GitHub App 并断言全部表单字段/缓存区可见；0.4 下 `POST /api/dsh-github-app/settings` 返回 200。
+- 验证：`pnpm test` 89/89（当时；配置页迁移后为 90/90，见 4.9）；`DSH_BIN=<0.4.0-rc.1>` 与 `DSH_BIN=<0.3.0-rc.2>` 的 headless `check`/`check:installed` 均通过；两个版本的真实 Web 宿主都通过无头 Chromium 打开 Settings → GitHub App 并断言全部表单字段/缓存区可见；0.4 下 `POST /api/dsh-github-app/settings` 返回 200。
 
 ## 4. 踩坑记录
 
@@ -195,11 +196,33 @@
 
 - 清理和 token 刷新可能并发：清理读到旧文件后，刷新可能已用 `rename` 原子写入新文件。直接用旧内容判断后 `rm` 会把新 token 删掉。实现选择“读前 `stat`、删前按 inode/mtime/size 复检”，变化就跳过；加上清理发生在启动/定时/设置页，进一步降低竞争概率。测试覆盖了正常清理，但并发替换分支靠代码审查与上述约束保证；若以后改成高频清理，建议加文件锁或让 `writeCacheEntry` 与 prune 共享同一 in-flight 序列化。
 
+### 4.9 配置页从全局设置移到插件详情页（`plugins.bundle.config`）
+
+- 参考 `dsh-context` 与 `@deepseek-ai/dsh-client-ui-plugin-manager@0.4.0-rc.1` 源码：`plugins.bundle.config` 是以 bundle 的 **npm 包名**为 key 的 keyed slot，插件详情页的「设置」页签会渲染它（宿主负责标题/图标/面包屑），而 `settings.section` 会进入全局「设置」列表。
+- `client.js` 改为 `ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: "dsh-github-app" }, Component))`，删除 `settings.section` 注册；`slots.inject` 等待插件管理页声明该 slot，避免加载顺序导致注册到未声明 slot 时抛错。
+- 用户可见导航文案（错误消息、README、AGENTS、cordis 注释）从 `Settings → GitHub App` 改为 `Plugins → GitHub App → Settings`（中文说明写「插件 → GitHub App → 设置」）。
+- 测试更新：`client.test.mjs` 断言注册的 slot 名称与 key、并断言 `slots.inject` 被调用；`client-render.test.mjs` 假 `slots.inject` 立即执行回调，组件用插件页的 `{ view: "page" }` ownerProps 渲染（真实 React）。
+- 与 zhihu 插件同因的注意点：页面组件仍返回元素树（不能返回函数），渲染异常由 try/catch 包装显示原因；不注册 `settings.section`，否则会同时出现在全局设置里。
+
+### 4.10 统一到 native `configForms`，App 设置迁出插件 store
+
+**动机**：三个插件原先保存方式不一致：omni/zhihu 的 Cordis Config 写 profile patch，GitHub App 的 6 个 App 字段全在插件自有 `config.json`。统一按 DSH 主流规则拆开：**Cordis Config 进 profile patch，运行期数据/缓存进插件 store**。
+
+**实现**：
+
+- `index.mjs` 的 Schemastery `Config` 增加 6 个 `.volatile()` 字段：`appId`、`installationId`、`privateKeyPath`、`apiBase`、`gitUserName`、`gitUserEmail`；原有 5 个高级键保持普通配置。`apply` 直接接收 Loader 解析后的 Config（不再二次调用 `Config(raw)`），工具调用时经 `loadConfiguredAppConfig()` 读 live 值。
+- `src/config.mjs` 保留旧的 `loadAppConfig(store)` 作为历史 helper 与测试；新的 `loadConfiguredAppConfig()` 在 6 个字段全空时回退旧 `config.json`，任意字段非空时按完整 Config 校验，避免部分 Config 静默回退到旧值。
+- `client.js` 用 `ctx.configForms` 读写 6 个字段，`whileServed(["github-app"], …)` 包住 `plugins.bundle.config`；页面只在有改动时提交 set ops，不重载插件。
+- 运行期路由缩减为 `settings` / `clear` / `clear-legacy`：`settings` 返回 token 缓存摘要、旧 `config.json`（供首次预填）和私钥文件 warnings；`clear` 只清 token 缓存；`clear-legacy` 只在 Config 表单成功保存后删除旧 `config.json`。`save` 和 `invalid-settings` 路径已删除。
+- 旧 `config.json` 是迁移回退，不再由页面写入；首次打开页面时自动填入表单，保存成功后自动删除。已在隔离 Web 宿主验证：预填 App ID / Installation ID / 私钥路径 / Git 身份，保存后 profile patch 出现全部 6 个字段，旧 `config.json` 消失，令牌缓存目录保留。
+
+**验证**：`pnpm test` 92/92；0.4.0-rc.1 隔离 headless `check` 通过；隔离 Web 宿主实际保存成功后，`cordis.patch.yml` 中包含 6 个新字段，且 `configForms` 通过 `plugins.bundle.config` 正常渲染；缓存摘要/清单仍不含 token。
+
 ## 5. 验证记录
 
-- `pnpm test`：89 个离线单测全部通过（涵盖 config、store、settings（含缓存摘要、读取前清理、可选 Git 用户名/邮箱）、settings-route、jwt、cache、token、exec（含命令超时、孙进程与 detached 进程占管道、非交互编辑器环境、可选身份 env 注入与真实 git.config 回退、SSH→HTTPS 重写与 `-m` 提示）、plugin（含启动清理与显式 identity 传递）、manifest、client 渲染（含缓存 UI 与可选 Git 身份输入框））。
+- `pnpm test`：92 个离线单测全部通过（涵盖 config（含 live Config 与旧版回退）、store、settings（含缓存摘要、读取前清理、迁移清理）、settings-route、jwt、cache、token、exec（含命令超时、孙进程与 detached 进程占管道、非交互编辑器环境、可选身份 env 注入与真实 git.config 回退、SSH→HTTPS 重写与 `-m` 提示）、plugin、manifest、client（含 configForms 注册与缓存 UI））。
 - `pnpm run check` / `check:installed`：分别用真实 headless 宿主 **DSH 0.4.0-rc.1** 与 **DSH 0.3.0-rc.2**（`DSH_BIN` 指向旧版 `lib/bin.js`）验证，`github_app_exec` 均注册成功、安装副本文件集一致。
-- 真实 Web 宿主验证：0.4.0-rc.1 的启动图包含 `dsh-github-app` client，`POST /api/dsh-github-app/settings` 返回 200；用无头 Chromium 分别打开 0.4.0-rc.1 与 0.3.0-rc.2 的 Settings → GitHub App，均渲染出全部表单字段、保存/清除/刷新按钮与令牌缓存区，无 slot 渲染错误。
+- 真实 Web 宿主验证：0.4.0-rc.1 的隔离 Web 宿主渲染出 native Config 表单，旧 `config.json` 成功预填，保存后 profile patch 写入全部 6 个字段并保留令牌缓存区；重新打开页面后表单显示新值。路由只承担状态/清除/迁移，App 设置保存走 configForms。
 - `pnpm run check:installed`：安装副本与源码一致、不含 test 资产。
 - `pnpm pack`：打包清单包含 `index.mjs`、`client.js`、`src/`（9 个模块）、`locale/*.json`、`icon.svg`、`cordis.patch.yml`、`README.md`、`LICENSE`，不含 test/docs/scripts。
 - 未做真实 GitHub API 调用（需用户提供 App 配置）；真实 GitHub 推送/`gh` 交互未验证。

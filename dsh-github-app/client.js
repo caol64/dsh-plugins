@@ -1,14 +1,21 @@
 /**
- * Browser half of dsh-github-app: a settings page under Settings → GitHub App.
+ * Browser half of dsh-github-app: the plugin's detail-page settings.
  *
- * The page edits the non-secret settings (App ID, Installation ID, private key
- * PATH, API base and optional Git username/email) and saves them through the Host's exact Fetch route
- * `POST /api/dsh-github-app/settings`. The private key itself stays in the file
- * named by the path and never crosses this page or the plugin store.
+ * App settings (App ID, Installation ID, private key path, API base and optional
+ * Git identity) are volatile Cordis Config fields. DSH's settings service
+ * projects them into `ctx.configForms`; edits are written to the profile's
+ * `cordis.patch.yml` without remounting the plugin. The private key file itself
+ * is never read or copied by this page.
+ *
+ * The cached installation tokens and a legacy `config.json` remain plugin-store
+ * data. They reach the page through the Host's exact Fetch route
+ * `POST /api/dsh-github-app/settings`, which also clears the token cache. A
+ * legacy config is prefilled once into the native form and removed after a
+ * successful save.
  *
  * Static client bundles can only `require` platform seed modules. This file
- * uses `react` from the module table, `ctx.locale` as a service (declared in
- * `inject`) and same-origin `fetch` for Host communication.
+ * uses `react` from the module table and the declared client services
+ * (`slots`, `locale`, `configForms`).
  */
 window.__ModuleLoader__.load({
     id: "dsh-github-app",
@@ -18,20 +25,15 @@ window.__ModuleLoader__.load({
         const { useState, useEffect, useRef } = React;
 
         const NS = "github-app";
+        /** Must equal package.json `name`: the plugin manager keys the bundle page by it. */
+        const PACKAGE_NAME = "dsh-github-app";
+        /** The profile row id, also the Host settings namespace. */
+        const ENTRY_ID = "github-app";
         /** Relative URL so the request follows the page's own mount. */
         const SETTINGS_URL = "api/dsh-github-app/settings";
 
         const TEXT = {
             "zh-CN": {
-                nav: "GitHub App",
-                title: "GitHub App",
-                intro:
-                    "按仓库与权限范围签发短时效 GitHub App Installation Token，并可在注入令牌的环境中执行 gh / git 命令。" +
-                    "设置保存在本插件自己的存储目录中；私钥文件仍留在原路径，这里只保存路径，不会读取或上传私钥内容。",
-                stateLoading: "读取设置中…",
-                stateConfigured: "已配置",
-                stateUnconfigured: "尚未配置",
-                stateFailed: "设置读取失败",
                 appIdLabel: "App ID",
                 appIdPlaceholder: "GitHub App 的数字 ID",
                 installationIdLabel: "Installation ID",
@@ -47,26 +49,38 @@ window.__ModuleLoader__.load({
                 gitIdentityHint:
                     "可选；留空时沿用本机 git.config 的 user.name / user.email。填写后仅对 github_app_exec 内执行的 commit/tag 生效（GIT_AUTHOR_* / GIT_COMMITTER_*），不会修改 ~/.gitconfig。",
                 pathHint:
-                    "支持 ~ 开头的路径，保存时会规范化为绝对路径；建议先执行 chmod 600 保护私钥文件。",
+                    "支持 ~ 开头的路径，运行时展开为绝对路径；建议先执行 chmod 600 保护私钥文件。",
                 save: "保存",
                 saving: "保存中…",
-                clear: "清除",
-                clearing: "清除中…",
+                reload: "重新载入",
                 saved: "已保存，下一次工具调用生效。",
-                removed: "已清除设置和缓存的安装令牌。",
+                nothingChanged: "没有需要保存的修改。",
                 saveFailed: "保存失败：",
-                clearFailed: "清除失败：",
-                loadFailed: "无法读取设置：",
-                emptyField: (label) => `${label} 不能为空。`,
-                storageAt: (dir) => `存储位置：${dir}`,
-                noStore: "当前环境没有可用的插件存储，无法保存设置。",
-                unavailable: "设置尚未读取完成，暂时不能修改。",
-                settingsLink: "在 GitHub 设置中创建 GitHub App",
+                conflict: "配置已在其它页面或配置文件中改变，页面草稿未覆盖它；请重新载入后再保存。",
+                configLoading: "正在读取配置…",
+                configUnavailable: "当前宿主没有提供可编辑的配置表单。",
+                configNotWritable: "当前 profile 的配置不可写，无法从此页面保存。",
+                invalidAppId: "App ID 必须是数字。",
+                invalidInstallationId: "Installation ID 必须是数字。",
+                privateKeyRequired: "私钥文件路径不能为空（填写路径，不是私钥内容）。",
+                invalidPrivateKeyPath: "私钥文件路径不能包含换行符。",
+                invalidApiBase: "API Base URL 非法，必须为 http(s) URL 或留空使用默认值。",
+                invalidGitUserName: "Git 用户名不能包含换行符。",
+                invalidGitEmail: "Git 用户邮箱格式非法。",
+                loadFailed: "无法读取令牌缓存状态：",
+                clearFailed: "清除令牌缓存失败：",
+                noStore: "当前环境没有可用的插件存储，无法读取或清除令牌缓存。",
                 warningsHeading: "提示：",
-                clearHint: "清除会删除已保存的设置和本插件缓存的安装令牌，但不会删除你的私钥文件。",
+                legacyError: "旧版设置文件读取失败：",
+                legacyPrefill:
+                    "检测到旧版插件存储中的设置，已填入本页；保存后会写入 cordis.patch.yml，并清理旧版 config.json。",
+                clearHint: "清除只会删除本插件缓存的安装令牌，不删除 Cordis 配置和你的私钥文件。",
+                cacheCleared: "已清除缓存的安装令牌。",
                 cacheHeading: "令牌缓存",
                 cacheRefresh: "刷新状态",
                 cacheRefreshing: "刷新中…",
+                cacheClear: "清除令牌缓存",
+                cacheClearing: "清除中…",
                 cacheEmpty: "暂无缓存的安装令牌。",
                 cacheErrorsHeading: "缓存文件异常：",
                 cacheValid: "有效",
@@ -83,18 +97,9 @@ window.__ModuleLoader__.load({
                 cacheRemaining: "剩余",
                 cacheDirectory: (dir) => `缓存目录：${dir}`,
                 cacheRefreshFailed: "刷新缓存状态失败：",
+                settingsLink: "在 GitHub 设置中创建 GitHub App",
             },
             en: {
-                nav: "GitHub App",
-                title: "GitHub App",
-                intro:
-                    "Issues short-lived, repository- and permission-scoped GitHub App installation tokens and runs gh / git " +
-                    "commands with a token injected into the environment. Settings live in this plugin's own store; the " +
-                    "private key stays in its file — only its path is saved, and the key contents are never read or uploaded here.",
-                stateLoading: "Loading settings…",
-                stateConfigured: "Configured",
-                stateUnconfigured: "Not configured",
-                stateFailed: "Could not read settings",
                 appIdLabel: "App ID",
                 appIdPlaceholder: "Numeric GitHub App ID",
                 installationIdLabel: "Installation ID",
@@ -110,27 +115,39 @@ window.__ModuleLoader__.load({
                 gitIdentityHint:
                     "Optional; leave fields blank to use user.name / user.email from your local git.config. When set, applies only to commits/tags created inside github_app_exec (GIT_AUTHOR_* / GIT_COMMITTER_*); ~/.gitconfig is never modified.",
                 pathHint:
-                    "Paths starting with ~ are expanded when saved. Run chmod 600 on the private key file to protect it.",
+                    "Paths starting with ~ are expanded at runtime. Run chmod 600 on the private key file to protect it.",
                 save: "Save",
                 saving: "Saving…",
-                clear: "Clear",
-                clearing: "Clearing…",
+                reload: "Reload",
                 saved: "Saved; the next tool call uses these settings.",
-                removed: "Settings and cached installation tokens cleared.",
+                nothingChanged: "There are no changes to save.",
                 saveFailed: "Could not save: ",
-                clearFailed: "Could not clear: ",
-                loadFailed: "Could not read settings: ",
-                emptyField: (label) => `${label} is required.`,
-                storageAt: (dir) => `Store location: ${dir}`,
-                noStore: "No plugin store is available here, so settings cannot be saved.",
-                unavailable: "Settings have not finished loading yet; they cannot be changed right now.",
-                settingsLink: "Create a GitHub App in GitHub settings",
+                conflict: "The configuration changed elsewhere, so this draft did not overwrite it. Reload, then save again.",
+                configLoading: "Reading the configuration…",
+                configUnavailable: "This Host does not provide an editable configuration form.",
+                configNotWritable: "This profile does not accept configuration writes, so the page cannot save.",
+                invalidAppId: "App ID must be numeric.",
+                invalidInstallationId: "Installation ID must be numeric.",
+                privateKeyRequired: "A private key path is required (the path, not the key contents).",
+                invalidPrivateKeyPath: "The private key path must be a single line.",
+                invalidApiBase: "The API base URL must be a valid http(s) URL or blank for the default.",
+                invalidGitUserName: "The Git username must be a single line.",
+                invalidGitEmail: "The Git email address is not valid.",
+                loadFailed: "Could not read the token-cache state: ",
+                clearFailed: "Could not clear the token cache: ",
+                noStore: "No plugin store is available, so the token cache cannot be read or cleared.",
                 warningsHeading: "Notes:",
+                legacyError: "Could not read the legacy settings file: ",
+                legacyPrefill:
+                    "Legacy plugin settings were found and filled into this page; saving writes them to cordis.patch.yml and removes the old config.json.",
                 clearHint:
-                    "Clearing removes the saved settings and cached installation tokens, but leaves your private key file in place.",
+                    "Clearing removes only this plugin's cached installation tokens, not the Cordis config or your private key file.",
+                cacheCleared: "Cached installation tokens cleared.",
                 cacheHeading: "Token cache",
                 cacheRefresh: "Refresh",
                 cacheRefreshing: "Refreshing…",
+                cacheClear: "Clear token cache",
+                cacheClearing: "Clearing…",
                 cacheEmpty: "No cached installation tokens.",
                 cacheErrorsHeading: "Cache file problems:",
                 cacheValid: "Valid",
@@ -147,6 +164,7 @@ window.__ModuleLoader__.load({
                 cacheRemaining: "Remaining",
                 cacheDirectory: (dir) => `Cache directory: ${dir}`,
                 cacheRefreshFailed: "Could not refresh cache status: ",
+                settingsLink: "Create a GitHub App in GitHub settings",
             },
         };
 
@@ -178,19 +196,19 @@ window.__ModuleLoader__.load({
             return () => element.remove();
         }
 
+        function messageOf(error) {
+            if (error && typeof error.message === "string" && error.message !== "") return error.message;
+            return String(error);
+        }
+
         const CSS = `
-.gha-section { display: flex; flex-direction: column; gap: 16px; max-width: 680px; padding: 4px 0 24px; }
+.gha-section { display: flex; flex-direction: column; gap: 14px; }
 .gha-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--dsw-alias-text-primary, inherit); }
-.gha-intro { margin: 0; font-size: 13px; line-height: 1.6; color: var(--dsw-alias-text-secondary, inherit); }
-.gha-card { display: flex; flex-direction: column; gap: 12px; padding: 16px;
-    border: 1px solid var(--dsw-alias-border-subtle, rgba(127,127,127,.3)); border-radius: 10px;
-    background: var(--dsw-alias-surface-raised, transparent); }
 .gha-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.gha-state { font-size: 12px; color: var(--dsw-alias-text-secondary, inherit); }
-.gha-field { display: flex; flex-direction: column; gap: 4px; }
+.gha-field { display: flex; flex-direction: column; gap: 5px; }
 .gha-label { font-size: 13px; font-weight: 600; color: var(--dsw-alias-text-primary, inherit); }
-.gha-input { height: 32px; padding: 0 10px; font-size: 13px; color: var(--dsw-alias-text-primary, inherit);
-    background: var(--dsw-alias-surface-base, transparent);
+.gha-input { box-sizing: border-box; width: min(100%, 520px); height: 32px; padding: 0 10px; font-size: 13px;
+    color: var(--dsw-alias-text-primary, inherit); background: var(--dsw-alias-surface-base, transparent);
     border: 1px solid var(--dsw-alias-border-default, rgba(127,127,127,.45)); border-radius: 8px; }
 .gha-input:focus-visible { outline: 2px solid var(--dsw-alias-accent-primary, #247bbf); outline-offset: 1px; }
 .gha-input:disabled { opacity: .6; cursor: not-allowed; }
@@ -221,13 +239,13 @@ window.__ModuleLoader__.load({
 .gha-cache-meta { color: var(--dsw-alias-text-tertiary, var(--dsw-alias-text-secondary, inherit)); }
 `;
 
-        async function callSettings(op, value) {
+        async function callSettings(op) {
             const response = await fetch(SETTINGS_URL, {
                 method: "POST",
                 credentials: "same-origin",
                 cache: "no-store",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(op === "save" ? { op, value } : { op }),
+                body: JSON.stringify({ op }),
             });
             const payload = await response.json().catch(() => ({}));
             if (response.ok !== true || payload?.ok !== true) {
@@ -236,22 +254,79 @@ window.__ModuleLoader__.load({
             return payload;
         }
 
-        function messageOf(error) {
-            if (error && typeof error.message === "string" && error.message !== "") return error.message;
-            return String(error);
-        }
+        const CONFIG_FALLBACKS = {
+            appId: "",
+            installationId: "",
+            privateKeyPath: "",
+            apiBase: "",
+            gitUserName: "",
+            gitUserEmail: "",
+        };
 
-        function draftFrom(state) {
+        /** Read the six volatile Config values with safe fallbacks for an early render. */
+        function valuesFromConfig(value) {
+            const config = value && typeof value === "object" ? value : {};
+            const read = (key) => (typeof config[key] === "string" ? config[key].trim() : CONFIG_FALLBACKS[key]);
             return {
-                appId: typeof state?.appId === "string" ? state.appId : "",
-                installationId: typeof state?.installationId === "string" ? state.installationId : "",
-                privateKeyPath: typeof state?.privateKeyPath === "string" ? state.privateKeyPath : "",
-                apiBase: typeof state?.apiBase === "string" ? state.apiBase : "",
-                gitUserName: typeof state?.gitUserName === "string" ? state.gitUserName : "",
-                gitUserEmail: typeof state?.gitUserEmail === "string" ? state.gitUserEmail : "",
+                appId: read("appId"),
+                installationId: read("installationId"),
+                privateKeyPath: read("privateKeyPath"),
+                apiBase: read("apiBase"),
+                gitUserName: read("gitUserName"),
+                gitUserEmail: read("gitUserEmail"),
             };
         }
 
+        function draftFromValues(values) {
+            return {
+                appId: values.appId,
+                installationId: values.installationId,
+                privateKeyPath: values.privateKeyPath,
+                apiBase: values.apiBase,
+                gitUserName: values.gitUserName,
+                gitUserEmail: values.gitUserEmail,
+            };
+        }
+
+        function parseConfigDraft(draft, text) {
+            const appId = String(draft.appId ?? "").trim();
+            if (!/^\d+$/u.test(appId)) throw new Error(text.invalidAppId);
+            const installationId = String(draft.installationId ?? "").trim();
+            if (!/^\d+$/u.test(installationId)) throw new Error(text.invalidInstallationId);
+            const privateKeyPath = String(draft.privateKeyPath ?? "").trim();
+            if (privateKeyPath === "") throw new Error(text.privateKeyRequired);
+            if (/[\r\n]/u.test(privateKeyPath)) throw new Error(text.invalidPrivateKeyPath);
+            const apiBase = String(draft.apiBase ?? "").trim();
+            if (apiBase !== "") {
+                try {
+                    const parsed = new URL(apiBase);
+                    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                        throw new Error("unsupported protocol");
+                    }
+                } catch {
+                    throw new Error(text.invalidApiBase);
+                }
+            }
+            const gitUserName = String(draft.gitUserName ?? "").trim();
+            if (/[\r\n]/u.test(gitUserName)) throw new Error(text.invalidGitUserName);
+            const gitUserEmail = String(draft.gitUserEmail ?? "").trim();
+            if (gitUserEmail !== "" && !/^[^\s<>@]+@[^\s<>@]+$/u.test(gitUserEmail)) {
+                throw new Error(text.invalidGitEmail);
+            }
+            return { appId, installationId, privateKeyPath, apiBase, gitUserName, gitUserEmail };
+        }
+
+        function changedConfigOperations(next, previous) {
+            const ops = [];
+            for (const field of ["appId", "installationId", "privateKeyPath", "apiBase", "gitUserName", "gitUserEmail"]) {
+                if (next[field] !== previous[field]) ops.push({ op: "set", path: [field], value: next[field] });
+            }
+            return ops;
+        }
+
+        function allBlank(values) {
+            return Object.values(values).every((value) => String(value ?? "").trim() === "");
+        }
 
         function formatRemaining(seconds, text) {
             const value = Number(seconds);
@@ -279,7 +354,25 @@ window.__ModuleLoader__.load({
                 : text.cacheDefaultPermissions;
         }
 
-        function SettingsPage(_owner, ctx) {
+        function renderPageSafely(ownerProps, ctx, form) {
+            try {
+                return SettingsPage(ownerProps, ctx, form);
+            } catch (error) {
+                try {
+                    console.error("github-app: settings page crashed", error);
+                } catch {
+                    /* logging is best effort */
+                }
+                return h(
+                    "section",
+                    { className: "gha-section", role: "alert" },
+                    h("h3", { className: "gha-title" }, "GitHub App · 页面渲染失败"),
+                    h("p", { className: "gha-status", "data-tone": "error" }, String(error?.message ?? error)),
+                );
+            }
+        }
+
+        function SettingsPage(_owner, ctx, form) {
             const localeCtx = localeService(ctx);
             const [localeId, setLocaleId] = useState(() => {
                 if (!localeCtx) return "zh-CN";
@@ -308,19 +401,28 @@ window.__ModuleLoader__.load({
             }, []);
 
             const text = pickText(localeId);
+            const first = form.getSnapshot();
+            const [configSnapshot, setConfigSnapshot] = useState(first);
+            const [configDraft, setConfigDraft] = useState(() => draftFromValues(valuesFromConfig(first.value)));
+            const [configBase, setConfigBase] = useState(() => ({
+                revision: first.revision,
+                values: valuesFromConfig(first.value),
+            }));
+            const [configBusy, setConfigBusy] = useState(false);
+            const [configNotice, setConfigNotice] = useState(null);
+            const configDirtyRef = useRef(false);
+            const legacyApplied = useRef(false);
+            const [legacyPrefill, setLegacyPrefill] = useState(false);
+
             const [state, setState] = useState({ status: "loading" });
-            const [draft, setDraft] = useState({
-                appId: "",
-                installationId: "",
-                privateKeyPath: "",
-                apiBase: "",
-                gitUserName: "",
-                gitUserEmail: "",
-            });
             const [busy, setBusy] = useState(false);
             const [refreshing, setRefreshing] = useState(false);
             const [notice, setNotice] = useState(null);
             const alive = useRef(true);
+
+            const configDirty =
+                JSON.stringify(configDraft) !== JSON.stringify(draftFromValues(configBase.values));
+            configDirtyRef.current = configDirty;
 
             useEffect(() => {
                 alive.current = true;
@@ -329,11 +431,10 @@ window.__ModuleLoader__.load({
                     .then((next) => {
                         if (cancelled || !alive.current) return;
                         setState({ status: "ready", ...next });
-                        setDraft(draftFrom(next));
                     })
                     .catch((error) => {
                         if (cancelled || !alive.current) return;
-                        setState({ status: "error", message: messageOf(error) });
+                        setState({ status: "error", message: text.loadFailed + messageOf(error) });
                     });
                 return () => {
                     cancelled = true;
@@ -341,81 +442,122 @@ window.__ModuleLoader__.load({
                 };
             }, []);
 
-            const ready = state.status === "ready";
-            const failed = ready && state.failed === true;
-            const configured = ready && state.configured === true;
-            const writable = ready && state.writable === true;
-            const disabled = busy || !writable;
+            useEffect(() => {
+                const sync = () => {
+                    if (!alive.current) return;
+                    const next = form.getSnapshot();
+                    setConfigSnapshot(next);
+                    if (next.status === "ready" && !configDirtyRef.current) {
+                        const values = valuesFromConfig(next.value);
+                        setConfigDraft(draftFromValues(values));
+                        setConfigBase({ revision: next.revision, values });
+                    }
+                };
+                const unsubscribe = typeof form.subscribe === "function" ? form.subscribe(sync) : undefined;
+                sync();
+                return () => {
+                    if (typeof unsubscribe === "function") unsubscribe();
+                };
+            }, []);
 
-            const updateField = (field) => (event) => {
+            useEffect(() => {
+                if (legacyApplied.current) return;
+                if (state.status !== "ready" || !state.legacyConfig) return;
+                if (configSnapshot.status !== "ready") return;
+                legacyApplied.current = true;
+                if (configDirtyRef.current) return;
+                if (!allBlank(configBase.values)) return;
+                setConfigDraft(draftFromValues(valuesFromConfig(state.legacyConfig)));
+                setLegacyPrefill(true);
+            }, [state.status, state.legacyConfig, configSnapshot.status, configSnapshot.value, configBase.values]);
+
+            const configReady = configSnapshot.status === "ready";
+            const configWritable = configReady && configSnapshot.writable === true;
+            const configDisabled = configBusy || !configWritable;
+
+            const updateConfigField = (field) => (event) => {
                 const value = event.currentTarget.value;
-                setDraft((current) => ({ ...current, [field]: value }));
+                setConfigNotice(null);
+                setConfigDraft((current) => ({ ...current, [field]: value }));
             };
 
-            const save = async () => {
-                if (!ready) {
-                    setNotice({ tone: "error", text: state.message ?? text.unavailable });
-                    return;
+            const reloadConfig = () => {
+                const next = form.getSnapshot();
+                setConfigSnapshot(next);
+                if (next.status === "ready") {
+                    const values = valuesFromConfig(next.value);
+                    setConfigDraft(draftFromValues(values));
+                    setConfigBase({ revision: next.revision, values });
                 }
-                if (draft.appId.trim() === "") {
-                    setNotice({ tone: "error", text: text.emptyField(text.appIdLabel) });
-                    return;
-                }
-                if (draft.installationId.trim() === "") {
-                    setNotice({ tone: "error", text: text.emptyField(text.installationIdLabel) });
-                    return;
-                }
-                if (draft.privateKeyPath.trim() === "") {
-                    setNotice({ tone: "error", text: text.emptyField(text.privateKeyLabel) });
-                    return;
-                }
-                setBusy(true);
-                setNotice(null);
-                try {
-                    const next = await callSettings("save", {
-                        appId: draft.appId,
-                        installationId: draft.installationId,
-                        privateKeyPath: draft.privateKeyPath,
-                        apiBase: draft.apiBase,
-                        gitUserName: draft.gitUserName,
-                        gitUserEmail: draft.gitUserEmail,
-                    });
-                    if (!alive.current) return;
-                    setState({ status: "ready", ...next });
-                    setDraft(draftFrom(next));
-                    setNotice({ tone: "ok", text: text.saved });
-                } catch (error) {
-                    if (!alive.current) return;
-                    setNotice({ tone: "error", text: text.saveFailed + messageOf(error) });
-                } finally {
-                    if (alive.current) setBusy(false);
-                }
+                setLegacyPrefill(false);
+                setConfigNotice(null);
             };
 
-            const clear = async () => {
-                setBusy(true);
-                setNotice(null);
+            const saveConfig = async () => {
+                if (!configReady) {
+                    setConfigNotice({ tone: "error", text: text.configUnavailable });
+                    return;
+                }
+                if (!configWritable) {
+                    setConfigNotice({ tone: "error", text: text.configNotWritable });
+                    return;
+                }
+                let nextValues;
                 try {
-                    const next = await callSettings("clear");
+                    nextValues = parseConfigDraft(configDraft, text);
+                } catch (error) {
+                    setConfigNotice({ tone: "error", text: error?.message ?? String(error) });
+                    return;
+                }
+                const ops = changedConfigOperations(nextValues, configBase.values);
+                if (ops.length === 0) {
+                    setConfigNotice({ tone: "ok", text: text.nothingChanged });
+                    return;
+                }
+                setConfigBusy(true);
+                setConfigNotice(null);
+                try {
+                    const accepted = await form.mutate(ops, configBase.revision);
                     if (!alive.current) return;
-                    setState({ status: "ready", ...next });
-                    setDraft(draftFrom(next));
-                    setNotice({ tone: "ok", text: text.removed });
+                    if (!accepted) {
+                        setConfigSnapshot(form.getSnapshot());
+                        setConfigNotice({ tone: "error", text: text.conflict });
+                        return;
+                    }
+                    const latest = form.getSnapshot();
+                    setConfigSnapshot(latest);
+                    if (latest.status === "ready") {
+                        const values = valuesFromConfig(latest.value);
+                        setConfigDraft(draftFromValues(values));
+                        setConfigBase({ revision: latest.revision, values });
+                    }
+                    setLegacyPrefill(false);
+                    setConfigNotice({ tone: "ok", text: text.saved });
+                    // Remove the legacy config.json and refresh warnings/cache
+                    // against the newly active config. Cleanup failure must not
+                    // turn an accepted save into an error.
+                    try {
+                        const next = await callSettings("clear-legacy");
+                        if (alive.current) setState({ status: "ready", ...next });
+                    } catch {
+                        /* the save itself succeeded; the cache view can be refreshed */
+                    }
                 } catch (error) {
                     if (!alive.current) return;
-                    setNotice({ tone: "error", text: text.clearFailed + messageOf(error) });
+                    setConfigNotice({ tone: "error", text: text.saveFailed + messageOf(error) });
                 } finally {
-                    if (alive.current) setBusy(false);
+                    if (alive.current) setConfigBusy(false);
                 }
             };
 
             const refreshStatus = async () => {
-                if (refreshing || busy || !ready) return;
+                if (refreshing || busy) return;
                 setRefreshing(true);
                 try {
                     const next = await callSettings("settings");
                     if (!alive.current) return;
                     setState({ status: "ready", ...next });
+                    setNotice(null);
                 } catch (error) {
                     if (alive.current) {
                         setNotice({ tone: "error", text: text.cacheRefreshFailed + messageOf(error) });
@@ -425,331 +567,346 @@ window.__ModuleLoader__.load({
                 }
             };
 
-            const stateLine =
-                state.status === "loading"
-                    ? text.stateLoading
-                    : state.status === "error"
-                      ? text.stateFailed
-                      : failed
-                        ? text.stateFailed
-                        : configured
-                          ? text.stateConfigured
-                          : text.stateUnconfigured;
-            const errorLine =
-                state.status === "error"
-                    ? text.loadFailed + state.message
-                    : failed && typeof state.error === "string"
-                      ? state.error
-                      : "";
+            const clearCache = async () => {
+                if (busy) return;
+                setBusy(true);
+                setNotice(null);
+                try {
+                    const next = await callSettings("clear");
+                    if (!alive.current) return;
+                    setState({ status: "ready", ...next });
+                    setNotice({ tone: "ok", text: text.cacheCleared });
+                } catch (error) {
+                    if (!alive.current) return;
+                    setNotice({ tone: "error", text: text.clearFailed + messageOf(error) });
+                } finally {
+                    if (alive.current) setBusy(false);
+                }
+            };
+
+            const ready = state.status === "ready";
+            const failed = ready && state.failed === true;
             const noStore = ready && state.store === false;
             const warnings = Array.isArray(state.warnings) ? state.warnings : [];
             const tokenCache =
                 ready && state.tokenCache && typeof state.tokenCache === "object" ? state.tokenCache : undefined;
             const cacheEntries = Array.isArray(tokenCache?.entries) ? tokenCache.entries : [];
             const cacheErrors = Array.isArray(tokenCache?.errors) ? tokenCache.errors : [];
+            const errorLine =
+                state.status === "error"
+                    ? state.message
+                    : ready && state.failed === true
+                      ? state.error ?? text.loadFailed
+                      : "";
 
             return h(
                 "section",
-                { className: "gha-section", "aria-labelledby": "gha-title" },
-                h("h3", { className: "gha-title", id: "gha-title" }, text.title),
-                h("p", { className: "gha-intro" }, text.intro),
+                { className: "gha-section" },
+                h(
+                    "label",
+                    { className: "gha-field" },
+                    h("span", { className: "gha-label" }, text.appIdLabel),
+                    h("input", {
+                        className: "gha-input",
+                        name: "appId",
+                        type: "text",
+                        inputMode: "numeric",
+                        autoComplete: "off",
+                        spellCheck: false,
+                        value: configDraft.appId,
+                        disabled: configDisabled,
+                        placeholder: text.appIdPlaceholder,
+                        onChange: updateConfigField("appId"),
+                    }),
+                ),
+                h(
+                    "label",
+                    { className: "gha-field" },
+                    h("span", { className: "gha-label" }, text.installationIdLabel),
+                    h("input", {
+                        className: "gha-input",
+                        name: "installationId",
+                        type: "text",
+                        inputMode: "numeric",
+                        autoComplete: "off",
+                        spellCheck: false,
+                        value: configDraft.installationId,
+                        disabled: configDisabled,
+                        placeholder: text.installationIdPlaceholder,
+                        onChange: updateConfigField("installationId"),
+                    }),
+                ),
+                h(
+                    "label",
+                    { className: "gha-field" },
+                    h("span", { className: "gha-label" }, text.privateKeyLabel),
+                    h("input", {
+                        className: "gha-input",
+                        name: "privateKeyPath",
+                        type: "text",
+                        autoComplete: "off",
+                        spellCheck: false,
+                        value: configDraft.privateKeyPath,
+                        disabled: configDisabled,
+                        placeholder: text.privateKeyPlaceholder,
+                        onChange: updateConfigField("privateKeyPath"),
+                    }),
+                    h("p", { className: "gha-hint" }, text.pathHint),
+                ),
+                h(
+                    "label",
+                    { className: "gha-field" },
+                    h("span", { className: "gha-label" }, text.apiBaseLabel),
+                    h("input", {
+                        className: "gha-input",
+                        name: "apiBase",
+                        type: "url",
+                        autoComplete: "off",
+                        spellCheck: false,
+                        value: configDraft.apiBase,
+                        disabled: configDisabled,
+                        placeholder: text.apiBasePlaceholder,
+                        onChange: updateConfigField("apiBase"),
+                    }),
+                ),
+                h(
+                    "label",
+                    { className: "gha-field" },
+                    h("span", { className: "gha-label" }, text.gitUserNameLabel),
+                    h("input", {
+                        className: "gha-input",
+                        name: "gitUserName",
+                        type: "text",
+                        autoComplete: "off",
+                        spellCheck: false,
+                        value: configDraft.gitUserName,
+                        disabled: configDisabled,
+                        placeholder: text.gitUserNamePlaceholder,
+                        onChange: updateConfigField("gitUserName"),
+                    }),
+                ),
+                h(
+                    "label",
+                    { className: "gha-field" },
+                    h("span", { className: "gha-label" }, text.gitUserEmailLabel),
+                    h("input", {
+                        className: "gha-input",
+                        name: "gitUserEmail",
+                        type: "text",
+                        autoComplete: "off",
+                        spellCheck: false,
+                        value: configDraft.gitUserEmail,
+                        disabled: configDisabled,
+                        placeholder: text.gitUserEmailPlaceholder,
+                        onChange: updateConfigField("gitUserEmail"),
+                    }),
+                    h("p", { className: "gha-hint" }, text.gitIdentityHint),
+                ),
                 h(
                     "div",
-                    { className: "gha-card" },
+                    { className: "gha-actions" },
                     h(
-                        "div",
-                        { className: "gha-row" },
-                        h("span", { className: "gha-state", "data-state": configured ? "configured" : "unconfigured" }, stateLine),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.appIdLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "appId",
-                            type: "text",
-                            inputMode: "numeric",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.appId,
-                            disabled,
-                            placeholder: text.appIdPlaceholder,
-                            onChange: updateField("appId"),
-                        }),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.installationIdLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "installationId",
-                            type: "text",
-                            inputMode: "numeric",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.installationId,
-                            disabled,
-                            placeholder: text.installationIdPlaceholder,
-                            onChange: updateField("installationId"),
-                        }),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.privateKeyLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "privateKeyPath",
-                            type: "text",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.privateKeyPath,
-                            disabled,
-                            placeholder: text.privateKeyPlaceholder,
-                            onChange: updateField("privateKeyPath"),
-                        }),
-                        h("p", { className: "gha-hint" }, text.pathHint),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.apiBaseLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "apiBase",
-                            type: "url",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.apiBase,
-                            disabled,
-                            placeholder: text.apiBasePlaceholder,
-                            onChange: updateField("apiBase"),
-                        }),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.gitUserNameLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "gitUserName",
-                            type: "text",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.gitUserName,
-                            disabled,
-                            placeholder: text.gitUserNamePlaceholder,
-                            onChange: updateField("gitUserName"),
-                        }),
-                    ),
-                    h(
-                        "label",
-                        { className: "gha-field" },
-                        h("span", { className: "gha-label" }, text.gitUserEmailLabel),
-                        h("input", {
-                            className: "gha-input",
-                            name: "gitUserEmail",
-                            type: "text",
-                            autoComplete: "off",
-                            spellCheck: false,
-                            value: draft.gitUserEmail,
-                            disabled,
-                            placeholder: text.gitUserEmailPlaceholder,
-                            onChange: updateField("gitUserEmail"),
-                        }),
-                        h("p", { className: "gha-hint" }, text.gitIdentityHint),
-                    ),
-                    h(
-                        "div",
-                        { className: "gha-actions" },
-                        h(
-                            "button",
-                            {
-                                className: "gha-btn",
-                                type: "button",
-                                "data-variant": "primary",
-                                disabled: disabled || !ready,
-                                onClick: () => {
-                                    if (!busy) void save();
-                                },
+                        "button",
+                        {
+                            className: "gha-btn",
+                            type: "button",
+                            "data-variant": "primary",
+                            disabled: configDisabled || !configReady,
+                            onClick: () => {
+                                if (!configBusy) void saveConfig();
                             },
-                            busy ? text.saving : text.save,
-                        ),
-                        h(
-                            "button",
-                            {
-                                className: "gha-btn",
-                                type: "button",
-                                disabled: busy || !ready || (!configured && !failed) || !writable,
-                                onClick: () => {
-                                    if (!busy) void clear();
-                                },
-                            },
-                            busy ? text.clearing : text.clear,
-                        ),
+                        },
+                        configBusy ? text.saving : text.save,
                     ),
-                    noStore ? h("p", { className: "gha-hint" }, text.noStore) : null,
-                    ready && !failed && typeof state.location === "string"
-                        ? h("p", { className: "gha-hint", "data-kind": "location" }, text.storageAt(state.location))
-                        : null,
-                    errorLine ? h("p", { className: "gha-status", role: "alert", "data-tone": "error" }, errorLine) : null,
-                    warnings.length > 0
-                        ? h(
+                    h(
+                        "button",
+                        {
+                            className: "gha-btn",
+                            type: "button",
+                            disabled: configBusy || !configReady,
+                            onClick: () => {
+                                if (!configBusy) reloadConfig();
+                            },
+                        },
+                        text.reload,
+                    ),
+                ),
+                legacyPrefill ? h("p", { className: "gha-hint" }, text.legacyPrefill) : null,
+                !configReady && configSnapshot.status === "loading"
+                    ? h("p", { className: "gha-hint" }, text.configLoading)
+                    : null,
+                !configReady && configSnapshot.status === "unavailable"
+                    ? h(
+                          "p",
+                          { className: "gha-status", role: "alert", "data-tone": "error" },
+                          text.configUnavailable,
+                      )
+                    : null,
+                configReady && configSnapshot.writable !== true
+                    ? h(
+                          "p",
+                          { className: "gha-status", role: "alert", "data-tone": "error" },
+                          text.configNotWritable,
+                      )
+                    : null,
+                configNotice
+                    ? h(
+                          "p",
+                          { className: "gha-status", role: "status", "data-tone": configNotice.tone },
+                          configNotice.text,
+                      )
+                    : null,
+                warnings.length > 0
+                    ? h(
+                          "div",
+                          { className: "gha-warnings" },
+                          h("p", { className: "gha-hint" }, text.warningsHeading),
+                          ...warnings.map((warning, index) =>
+                              h("p", { key: String(index), className: "gha-warning" }, String(warning)),
+                          ),
+                      )
+                    : null,
+                ready && typeof state.legacyError === "string"
+                    ? h("p", { className: "gha-warning" }, text.legacyError + state.legacyError)
+                    : null,
+                ready && noStore ? h("p", { className: "gha-hint" }, text.noStore) : null,
+                errorLine
+                    ? h("p", { className: "gha-status", role: "alert", "data-tone": "error" }, errorLine)
+                    : null,
+                tokenCache
+                    ? h(
+                          "div",
+                          { className: "gha-cache" },
+                          h(
                               "div",
-                              { className: "gha-warnings" },
-                              h("p", { className: "gha-hint" }, text.warningsHeading),
-                              ...warnings.map((warning, index) =>
-                                  h("p", { key: String(index), className: "gha-warning" }, String(warning)),
-                              ),
-                          )
-                        : null,
-                    notice
-                        ? h("p", { className: "gha-status", role: "status", "data-tone": notice.tone }, notice.text)
-                        : null,
-                    tokenCache
-                        ? h(
-                              "div",
-                              { className: "gha-cache" },
+                              { className: "gha-row" },
+                              h("span", { className: "gha-label" }, text.cacheHeading),
                               h(
-                                  "div",
-                                  { className: "gha-row" },
-                                  h("span", { className: "gha-label" }, text.cacheHeading),
-                                  h(
-                                      "button",
-                                      {
-                                          className: "gha-btn",
-                                          type: "button",
-                                          disabled: busy || refreshing || !ready,
-                                          onClick: () => {
-                                              if (!busy && !refreshing) void refreshStatus();
-                                          },
+                                  "button",
+                                  {
+                                      className: "gha-btn",
+                                      type: "button",
+                                      disabled: busy || refreshing || !ready,
+                                      onClick: () => {
+                                          if (!busy && !refreshing) void refreshStatus();
                                       },
-                                      refreshing ? text.cacheRefreshing : text.cacheRefresh,
-                                  ),
+                                  },
+                                  refreshing ? text.cacheRefreshing : text.cacheRefresh,
                               ),
-                              cacheEntries.length === 0
-                                  ? h("p", { className: "gha-hint" }, text.cacheEmpty)
-                                  : h(
-                                        "ul",
-                                        { className: "gha-cache-list" },
-                                        ...cacheEntries.map((entry, index) => {
-                                            const key = typeof entry.file === "string" ? entry.file : String(index);
-                                            const valid = entry.valid === true;
-                                            return h(
-                                                "li",
-                                                { key, className: "gha-cache-item" },
-                                                h(
-                                                    "span",
-                                                    { className: "gha-badge", "data-valid": valid ? "true" : "false" },
-                                                    valid ? text.cacheValid : text.cacheInvalid,
-                                                ),
-                                                h(
-                                                    "span",
-                                                    { className: "gha-cache-meta" },
-                                                    `${text.cacheRepositories}: ${scopeText(entry.repositories, text)}`,
-                                                ),
-                                                h(
-                                                    "span",
-                                                    { className: "gha-cache-meta" },
-                                                    `${text.cachePermissions}: ${permissionsText(entry.permissions, text)}`,
-                                                ),
-                                                h(
-                                                    "span",
-                                                    { className: "gha-cache-meta" },
-                                                    `${text.cacheExpires}: ${String(entry.expiresAt ?? "")}`,
-                                                ),
-                                                h(
-                                                    "span",
-                                                    { className: "gha-cache-meta" },
-                                                    `${text.cacheRemaining}: ${formatRemaining(entry.remainingSeconds, text)}`,
-                                                ),
-                                            );
-                                        }),
-                                    ),
-                              cacheErrors.length > 0
-                                  ? h(
-                                        "div",
-                                        { className: "gha-warnings" },
-                                        h("p", { className: "gha-hint" }, text.cacheErrorsHeading),
-                                        ...cacheErrors.map((item, index) =>
+                              h(
+                                  "button",
+                                  {
+                                      className: "gha-btn",
+                                      type: "button",
+                                      disabled: busy || noStore || !ready,
+                                      onClick: () => {
+                                          if (!busy) void clearCache();
+                                      },
+                                  },
+                                  busy ? text.cacheClearing : text.cacheClear,
+                              ),
+                          ),
+                          cacheEntries.length === 0
+                              ? h("p", { className: "gha-hint" }, text.cacheEmpty)
+                              : h(
+                                    "ul",
+                                    { className: "gha-cache-list" },
+                                    ...cacheEntries.map((entry, index) => {
+                                        const key = typeof entry.file === "string" ? entry.file : String(index);
+                                        const valid = entry.valid === true;
+                                        return h(
+                                            "li",
+                                            { key, className: "gha-cache-item" },
                                             h(
-                                                "p",
-                                                { key: String(index), className: "gha-warning" },
-                                                `${String(item.file ?? "")}: ${String(item.error ?? "")}`,
+                                                "span",
+                                                { className: "gha-badge", "data-valid": valid ? "true" : "false" },
+                                                valid ? text.cacheValid : text.cacheInvalid,
                                             ),
+                                            h(
+                                                "span",
+                                                { className: "gha-cache-meta" },
+                                                `${text.cacheRepositories}: ${scopeText(entry.repositories, text)}`,
+                                            ),
+                                            h(
+                                                "span",
+                                                { className: "gha-cache-meta" },
+                                                `${text.cachePermissions}: ${permissionsText(entry.permissions, text)}`,
+                                            ),
+                                            h(
+                                                "span",
+                                                { className: "gha-cache-meta" },
+                                                `${text.cacheExpires}: ${String(entry.expiresAt ?? "")}`,
+                                            ),
+                                            h(
+                                                "span",
+                                                { className: "gha-cache-meta" },
+                                                `${text.cacheRemaining}: ${formatRemaining(entry.remainingSeconds, text)}`,
+                                            ),
+                                        );
+                                    }),
+                                ),
+                          cacheErrors.length > 0
+                              ? h(
+                                    "div",
+                                    { className: "gha-warnings" },
+                                    h("p", { className: "gha-hint" }, text.cacheErrorsHeading),
+                                    ...cacheErrors.map((item, index) =>
+                                        h(
+                                            "p",
+                                            { key: String(index), className: "gha-warning" },
+                                            `${String(item.file ?? "")}: ${String(item.error ?? "")}`,
                                         ),
-                                    )
-                                  : null,
-                              typeof tokenCache.directory === "string"
-                                  ? h("p", { className: "gha-hint" }, text.cacheDirectory(tokenCache.directory))
-                                  : null,
-                          )
-                        : null,
-                    h("p", { className: "gha-hint" }, text.clearHint),
+                                    ),
+                                )
+                              : null,
+                          typeof tokenCache.directory === "string"
+                              ? h("p", { className: "gha-hint" }, text.cacheDirectory(tokenCache.directory))
+                              : null,
+                      )
+                    : null,
+                h("p", { className: "gha-hint" }, text.clearHint),
+                notice
+                    ? h("p", { className: "gha-status", role: "status", "data-tone": notice.tone }, notice.text)
+                    : null,
+                h(
+                    "p",
+                    { className: "gha-hint" },
                     h(
-                        "p",
-                        { className: "gha-hint" },
-                        h(
-                            "a",
-                            {
-                                className: "gha-link",
-                                href: "https://github.com/settings/apps",
-                                target: "_blank",
-                                rel: "noreferrer",
-                            },
-                            text.settingsLink,
-                        ),
+                        "a",
+                        {
+                            className: "gha-link",
+                            href: "https://github.com/settings/apps",
+                            target: "_blank",
+                            rel: "noreferrer",
+                        },
+                        text.settingsLink,
                     ),
                 ),
             );
         }
 
-        function renderPageSafely(ownerProps, ctx) {
-            try {
-                return SettingsPage(ownerProps, ctx);
-            } catch (error) {
-                try {
-                    console.error("github-app: settings page crashed", error);
-                } catch {
-                    /* logging is best effort */
-                }
-                return h(
-                    "section",
-                    { className: "gha-section", role: "alert" },
-                    h("h3", { className: "gha-title" }, "GitHub App · 页面渲染失败"),
-                    h("p", { className: "gha-status", "data-tone": "error" }, String(error?.message ?? error)),
-                );
-            }
-        }
-
         const DICTS = { "zh-CN": TEXT["zh-CN"], en: TEXT.en };
 
         return {
-            inject: ["slots", "locale"],
+            inject: ["slots", "locale", "configForms"],
             apply(ctx) {
                 ctx.effect(() => insertStyles(CSS));
                 const localeCtx = localeService(ctx);
                 if (localeCtx && typeof localeCtx.register === "function") {
                     ctx.effect(() => localeCtx.register(NS, DICTS));
                 }
+                const form = ctx.configForms.get(ENTRY_ID);
                 ctx.effect(() =>
-                    ctx.slots.register(
-                        {
-                            name: "settings.section",
-                            id: NS,
-                            order: 30,
-                            label: () => {
-                                try {
-                                    const snapshot = localeService(ctx)?.getSnapshot?.();
-                                    return pickText(activeLocaleId(snapshot)).nav;
-                                } catch {
-                                    return TEXT["zh-CN"].nav;
-                                }
-                            },
-                        },
-                        (ownerProps) => renderPageSafely(ownerProps, ctx),
+                    ctx.configForms.whileServed([ENTRY_ID], () =>
+                        ctx.slots.inject("plugins.bundle.config", () =>
+                            ctx.slots.register(
+                                {
+                                    name: "plugins.bundle.config",
+                                    key: PACKAGE_NAME,
+                                },
+                                (ownerProps) => renderPageSafely(ownerProps, ctx, form),
+                            ),
+                        ),
                     ),
                 );
             },

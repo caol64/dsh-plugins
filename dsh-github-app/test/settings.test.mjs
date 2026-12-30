@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -9,15 +9,30 @@ import { tokenCacheFile, writeCacheEntry } from "../src/cache.mjs";
 import { createStore } from "../src/store.mjs";
 import { makeKey, makeTempDir } from "./helpers.mjs";
 
-async function fixture(t) {
+async function fixture(t, { legacy = false, keyMode = 0o600 } = {}) {
     const root = await makeTempDir(t);
     const key = await makeKey(t, root);
+    await chmod(key.privatePath, keyMode);
     const store = createStore({ dir: path.join(root, "store") });
-    return { root, key, store, operations: createSettingsOperations({ store, env: { HOME: root } }) };
+    const config = {
+        appId: "1",
+        installationId: "2",
+        privateKeyPath: key.privatePath,
+        apiBase: "https://api.github.com",
+        gitUserName: "",
+        gitUserEmail: "",
+    };
+    if (legacy) await store.writeConfig(config);
+    const operations = createSettingsOperations({
+        store,
+        getAppConfig: async () => config,
+    });
+    return { root, key, store, config, operations };
 }
 
-test("an empty store reports unconfigured and writable", async (t) => {
-    const { store, operations } = await fixture(t);
+test("an empty store reports unconfigured and writable with its token cache", async (t) => {
+    const { store } = await fixture(t);
+    const operations = createSettingsOperations({ store });
     assert.deepEqual(await operations.settings(), {
         configured: false,
         writable: true,
@@ -28,14 +43,7 @@ test("an empty store reports unconfigured and writable", async (t) => {
 });
 
 test("the settings view includes cached token state without token values", async (t) => {
-    const { root, key, store } = await fixture(t);
-    const config = {
-        appId: "1",
-        installationId: "2",
-        privateKeyPath: key.privatePath,
-        apiBase: "https://api.github.com",
-    };
-    await store.writeConfig(config);
+    const { store, config } = await fixture(t);
     const now = 1_800_000_000_000;
     const scope = resolveScope({ repositories: ["owner/repo"], permissions: { contents: "read" } });
     const file = tokenCacheFile(store.tokensDir, { appConfig: config, scope });
@@ -65,7 +73,7 @@ test("the settings view includes cached token state without token values", async
 
     const operations = createSettingsOperations({
         store,
-        env: { HOME: root },
+        getAppConfig: async () => config,
         refreshBufferSeconds: 300,
         now: () => now,
     });
@@ -90,166 +98,118 @@ test("the settings view includes cached token state without token values", async
     assert.equal((await stat(file)).isFile(), true);
 });
 
-test("save validates and writes settings, and the view never contains the private key contents", async (t) => {
-    const { key, store, operations } = await fixture(t);
-    const view = await operations.save({
-        appId: " 123 ",
-        installationId: " 456 ",
-        privateKeyPath: "~/private-key.pem",
-        apiBase: "",
-        gitUserName: " Lei ",
-        gitUserEmail: " lei@example.com ",
-    });
+test("a readable legacy config is offered for one-time form prefill", async (t) => {
+    const { store, config, operations } = await fixture(t, { legacy: true });
+    const view = await operations.settings();
+    assert.deepEqual(view.legacyConfig, config);
     assert.equal(view.configured, true);
-    assert.equal(view.appId, "123");
-    assert.equal(view.installationId, "456");
-    assert.equal(view.privateKeyPath, key.privatePath);
-    assert.equal(view.apiBase, "https://api.github.com");
-    assert.equal(view.gitUserName, "Lei");
-    assert.equal(view.gitUserEmail, "lei@example.com");
-    assert.equal(view.location, store.directory);
-    assert.equal(JSON.stringify(view).includes(key.privateKeyPem), false);
-
-    const document = JSON.parse(await readFile(store.configFile, "utf8"));
-    assert.equal(document.privateKeyPath, key.privatePath);
-    assert.equal(document.gitUserName, "Lei");
-    assert.equal(document.gitUserEmail, "lei@example.com");
-    assert.equal(JSON.stringify(document).includes("PRIVATE KEY"), false);
-    assert.deepEqual(await operations.settings(), view);
 });
 
-test("save rejects invalid fields and missing or unreadable private key paths", async (t) => {
-    const { key, operations } = await fixture(t);
-    await assert.rejects(
-        () => operations.save({ appId: "x", installationId: "2", privateKeyPath: key.privatePath }),
-        (error) => error instanceof SettingsError && error.status === 400 && /APP_ID/u.test(error.message),
-    );
-    await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath, unknown: 1 }),
-        (error) => error.status === 400 && /未知的设置字段/u.test(error.message),
-    );
-    await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath, apiBase: "ftp://x" }),
-        (error) => error.status === 400 && /只支持 http/u.test(error.message),
-    );
-    await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: path.join(key.privatePath, "missing") }),
-        (error) => error.status === 400 && /不存在/u.test(error.message),
-    );
-    await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: path.dirname(key.privatePath) }),
-        (error) => error.status === 400 && /不是文件/u.test(error.message),
-    );
-});
-
-test("save returns a warning when the private key file is group/world readable", async (t) => {
-    const { key, operations } = await fixture(t);
-    await chmod(key.privatePath, 0o644);
-    const view = await operations.save({
-        appId: "1",
-        installationId: "2",
-        privateKeyPath: key.privatePath,
-    });
-    assert.equal(view.configured, true);
-    assert.ok(Array.isArray(view.warnings));
-    assert.match(view.warnings.join(" "), /chmod 600/u);
-});
-
-test("save failures are surfaced with a store error status", async (t) => {
-    const root = await makeTempDir(t);
-    const key = await makeKey(t, root);
-    const warnings = [];
-    const operations = createSettingsOperations({
-        store: {
-            directory: root,
-            describe: async () => ({ configured: false, writable: true, location: root }),
-            writeConfig: async () => {
-                throw new Error("disk full");
-            },
-            clear: async () => {},
-            readConfig: async () => undefined,
-        },
-        env: { HOME: root },
-        logger: { warn: (message) => warnings.push(message) },
-    });
-    await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath }),
-        (error) =>
-            error instanceof SettingsError &&
-            error.status === 500 &&
-            error.code === "store-failed" &&
-            /disk full/u.test(error.message),
-    );
-    assert.match(warnings.join(" "), /disk full/u);
-});
-
-test("a corrupt store is reported as failed instead of unconfigured", async (t) => {
-    const { store, operations } = await fixture(t);
+test("a corrupt legacy config is reported without hiding the token cache", async (t) => {
+    const { store, operations, config } = await fixture(t);
     await mkdir(store.directory, { recursive: true, mode: 0o700 });
     await writeFile(store.configFile, "{broken", { mode: 0o600 });
     const view = await operations.settings();
-    assert.equal(view.failed, true);
-    assert.equal(view.configured, false);
-    assert.equal(typeof view.error, "string");
+    assert.equal(view.configured, true);
+    assert.equal(view.writable, true);
+    assert.equal(typeof view.legacyError, "string");
+    assert.equal(view.tokenCache.directory, store.tokensDir);
+    assert.equal(typeof config.privateKeyPath, "string");
 });
 
-test("a configured store with a missing key file reports a warning", async (t) => {
-    const { store, operations, key } = await fixture(t);
-    await store.writeConfig({
-        appId: "1",
-        installationId: "2",
-        privateKeyPath: key.privatePath,
-        apiBase: "https://api.github.com",
-    });
-    await rm(key.privatePath);
+test("a missing private key file is reported as a warning", async (t) => {
+    const { store, key, config } = await fixture(t);
+    await writeFile(key.privatePath, await key.privateKeyPem, { mode: 0o600 });
+    await import("node:fs/promises").then(({ rm }) => rm(key.privatePath));
+    const operations = createSettingsOperations({ store, getAppConfig: async () => config });
     const view = await operations.settings();
     assert.equal(view.configured, true);
     assert.match(view.warnings.join(" "), /不存在/u);
 });
 
-test("clear removes settings and cached tokens but keeps the private key file", async (t) => {
-    const { key, store, operations } = await fixture(t);
-    await mkdir(store.tokensDir, { recursive: true, mode: 0o700 });
-    await writeFile(path.join(store.tokensDir, "token-x.json"), "{}", { mode: 0o600 });
+test("a group/world-readable private key file produces a chmod warning", async (t) => {
+    const { store, operations } = await fixture(t, { keyMode: 0o644 });
+    const view = await operations.settings();
+    assert.equal(view.configured, true);
+    assert.match(view.warnings.join(" "), /chmod 600/u);
+});
+
+test("clear removes only cached tokens, not legacy config or the private key file", async (t) => {
+    const { store, key, config } = await fixture(t, { legacy: true });
+    const file = tokenCacheFile(store.tokensDir, { appConfig: config, scope: resolveScope({}) });
+    await writeCacheEntry(file, {
+        token: "cached",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        fetched_at: new Date().toISOString(),
+        permissions: {},
+        repository_selection: "all",
+        repositories: [],
+    });
+    const operations = createSettingsOperations({ store, getAppConfig: async () => ({ privateKeyPath: key.privatePath }) });
 
     const view = await operations.clear();
-    assert.equal(view.configured, false);
+    assert.equal(view.configured, true);
     assert.equal((await stat(key.privatePath)).isFile(), true);
-    await assert.rejects(() => stat(path.join(store.tokensDir, "token-x.json")));
+    await assert.rejects(() => stat(file));
+    assert.equal((await stat(store.configFile)).isFile(), true);
 });
 
-test("without a store operations answer safely and reject writes with 503", async (t) => {
-    const root = await makeTempDir(t);
-    const key = await makeKey(t, root);
-    const operations = createSettingsOperations({ store: undefined, env: { HOME: root } });
+test("clearLegacy removes only the legacy config and keeps the token cache and private key", async (t) => {
+    const { store, key, config } = await fixture(t, { legacy: true });
+    const file = tokenCacheFile(store.tokensDir, { appConfig: config, scope: resolveScope({}) });
+    await writeCacheEntry(file, {
+        token: "cached",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+        fetched_at: new Date().toISOString(),
+        permissions: {},
+        repository_selection: "all",
+        repositories: [],
+    });
+    const operations = createSettingsOperations({ store, getAppConfig: async () => ({ privateKeyPath: key.privatePath }) });
+
+    const view = await operations.clearLegacy();
+    assert.equal(view.legacyConfig, undefined);
+    assert.equal(view.configured, true);
+    await assert.rejects(() => stat(store.configFile));
+    assert.equal((await stat(file)).isFile(), true);
+    assert.equal((await stat(key.privatePath)).isFile(), true);
+});
+
+test("without a store operations answer safely and reject writes with 503", async () => {
+    const operations = createSettingsOperations({ store: undefined });
     assert.deepEqual(await operations.settings(), { configured: false, writable: false, store: false });
-    await assert.rejects(
-        () => operations.save({ appId: "1", installationId: "2", privateKeyPath: key.privatePath }),
-        (error) => error.status === 503 && error.code === "store-unavailable",
-    );
-    await assert.rejects(
-        () => operations.clear(),
-        (error) => error.status === 503 && error.code === "store-unavailable",
-    );
+    for (const operation of ["clear", "clearLegacy"]) {
+        await assert.rejects(
+            () => operations[operation](),
+            (error) => error instanceof SettingsError && error.status === 503 && error.code === "store-unavailable",
+            operation,
+        );
+    }
 });
 
-test("git username and email are optional and can be saved independently", async (t) => {
-    const { key, operations } = await fixture(t);
-    const nameOnly = await operations.save({
-        appId: "1",
-        installationId: "2",
-        privateKeyPath: key.privatePath,
-        gitUserName: "Lei",
+test("clear and clearLegacy surface store failures with a stable code", async (t) => {
+    const root = await makeTempDir(t);
+    const warnings = [];
+    const operations = createSettingsOperations({
+        store: {
+            directory: root,
+            tokensDir: path.join(root, "tokens"),
+            readConfig: async () => undefined,
+            clearTokens: async () => {
+                throw new Error("disk full");
+            },
+            clearLegacyConfig: async () => {
+                throw new Error("permission denied");
+            },
+        },
+        logger: { warn: (message) => warnings.push(message) },
     });
-    assert.equal(nameOnly.gitUserName, "Lei");
-    assert.equal(nameOnly.gitUserEmail, "");
-
-    const emailOnly = await operations.save({
-        appId: "1",
-        installationId: "2",
-        privateKeyPath: key.privatePath,
-        gitUserEmail: "lei@example.com",
-    });
-    assert.equal(emailOnly.gitUserName, "");
-    assert.equal(emailOnly.gitUserEmail, "lei@example.com");
+    for (const operation of ["clear", "clearLegacy"]) {
+        await assert.rejects(
+            () => operations[operation](),
+            (error) => error instanceof SettingsError && error.status === 500 && error.code === "store-failed",
+            operation,
+        );
+    }
+    assert.match(warnings.join(" "), /disk full.*permission denied/u);
 });

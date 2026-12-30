@@ -1,16 +1,19 @@
 /**
- * Host-side settings operations for the GitHub App settings page.
+ * Host-side operations for the parts of the GitHub App page that are NOT
+ * Cordis configuration:
  *
- * The page drives exactly three operations: read the current settings, save a
- * new configuration, or clear it. All values live in THIS plugin's own store
- * (`./store.mjs`), which needs no host service; a broken or missing store is
- * reported instead of being mistaken for "unconfigured".
+ *  - the token-cache status shown beside the form, and
+ *  - clearing that cache;
+ *  - a read-only view of a legacy `config.json` so the page can prefill the
+ *    native Config form once for migration.
  *
- * The private key itself never crosses this module: the settings document keeps
- * only the key's path, and saving checks that the file exists and is readable.
+ * App settings themselves now live in volatile Cordis Config and are edited
+ * through DSH's generated `configForms`; this module never writes them. The
+ * private key contents never cross here; the settings document/Config holds
+ * only the key's path.
  */
 import { pruneExpiredTokenCache, readTokenCacheStatus } from "./cache.mjs";
-import { inspectPrivateKeyFile, normalizeSettingsInput } from "./config.mjs";
+import { inspectPrivateKeyFile } from "./config.mjs";
 
 /** A user-visible settings failure with an HTTP status for the route. */
 export class SettingsError extends Error {
@@ -27,22 +30,23 @@ export class SettingsError extends Error {
 }
 
 /**
- * Create the settings operations bound to one plugin instance.
+ * Create the runtime settings operations bound to one plugin instance.
  * @param {{ store?: ReturnType<import("./store.mjs").createStore>,
- *   env?: Record<string, string | undefined>,
+ *   getAppConfig?: () => Promise<object>,
  *   logger?: { warn?: (message: string) => void },
  *   refreshBufferSeconds?: number,
  *   now?: () => number }} [options] - dependencies.
- * @returns {{ settings: () => Promise<object>, save: (input: unknown) => Promise<object>, clear: () => Promise<object> }} operations.
+ * @returns {{ settings: () => Promise<object>, clear: () => Promise<object>,
+ *   clearLegacy: () => Promise<object> }} operations.
  */
 export function createSettingsOperations({
     store,
-    env = process.env,
+    getAppConfig,
     logger,
     refreshBufferSeconds = 300,
     now = () => Date.now(),
 } = {}) {
-    /** Cache summary shown on the settings page; never contains token values. */
+    /** Cache summary shown on the page; never contains token values. */
     const tokenCache = async () => {
         if (!store || typeof store.tokensDir !== "string") return undefined;
         const nowMs = now();
@@ -54,18 +58,12 @@ export function createSettingsOperations({
         }
         return readTokenCacheStatus(store.tokensDir, { refreshBufferSeconds, nowMs });
     };
-    /**
-     * Current view returned to the settings page. It contains the non-secret
-     * settings values so the page can prefill the form; the private key
-     * contents are never read here.
-     * @param {string[]} [extraWarnings] - warnings from the operation that produced the view.
-     * @returns {Promise<object>} settings view.
-     */
-    const view = async (extraWarnings = []) => {
+    /** The token-cache and legacy-migration view. Never carries token values. */
+    const view = async () => {
         if (!store) return { configured: false, writable: false, store: false };
-        let described;
+        let cache;
         try {
-            described = await store.describe();
+            cache = await tokenCache();
         } catch (error) {
             return {
                 configured: false,
@@ -76,104 +74,89 @@ export function createSettingsOperations({
                 error: error?.message ?? String(error),
             };
         }
-        const cache = await tokenCache();
         const withCache = cache === undefined ? {} : { tokenCache: cache };
-        if (described.failed === true) {
-            return {
-                configured: false,
-                writable: true,
-                store: "plugin",
-                location: described.location,
-                ...withCache,
-                failed: true,
-                error: described.error ?? "插件存储文件不可用，请重新保存配置。",
-            };
+
+        let configured = false;
+        const warnings = [];
+        if (typeof getAppConfig === "function") {
+            try {
+                const appConfig = await getAppConfig();
+                configured = true;
+                const checked = await inspectPrivateKeyFile(appConfig.privateKeyPath);
+                warnings.push(...(checked.ok ? checked.warnings : [checked.error]));
+            } catch {
+                /* the native Config form reports missing/invalid app settings itself */
+            }
         }
-        if (described.configured !== true || !described.config) {
-            return {
-                configured: false,
-                writable: true,
-                store: "plugin",
-                location: described.location,
-                ...withCache,
-            };
+
+        let legacyConfig;
+        let legacyError;
+        if (typeof store.readConfig === "function") {
+            try {
+                legacyConfig = await store.readConfig();
+            } catch (error) {
+                legacyError = error?.message ?? String(error);
+            }
         }
-        const config = described.config;
-        const checked = await inspectPrivateKeyFile(config.privateKeyPath);
-        const warnings = [
-            ...extraWarnings,
-            ...(checked.ok ? checked.warnings : [checked.error]),
-        ];
+
         return {
-            configured: true,
+            configured,
             writable: true,
             store: "plugin",
-            location: described.location,
-            appId: config.appId,
-            installationId: config.installationId,
-            privateKeyPath: config.privateKeyPath,
-            apiBase: config.apiBase,
-            gitUserName: config.gitUserName,
-            gitUserEmail: config.gitUserEmail,
+            location: store.directory,
             ...withCache,
+            ...(legacyConfig ? { legacyConfig } : {}),
+            ...(legacyError ? { legacyError } : {}),
             ...(warnings.length > 0 ? { warnings: [...new Set(warnings)] } : {}),
         };
     };
 
     return {
-        settings: () => view(),
+        settings: view,
 
         /**
-         * Validate and persist a settings submission. The private key path must
-         * point to an existing readable file; its contents are not copied.
-         * @param {unknown} input - `{ appId, installationId, privateKeyPath, apiBase, gitUserName, gitUserEmail }`.
-         * @returns {Promise<object>} updated view.
-         */
-        async save(input) {
-            let config;
-            try {
-                config = normalizeSettingsInput(input, { env });
-            } catch (error) {
-                throw new SettingsError(error?.message ?? String(error), { status: 400, code: "invalid-settings" });
-            }
-            const checked = await inspectPrivateKeyFile(config.privateKeyPath);
-            if (!checked.ok) {
-                throw new SettingsError(checked.error, { status: 400, code: "invalid-settings" });
-            }
-            if (!store) {
-                throw new SettingsError("当前环境没有可用的插件存储，无法保存设置。", {
-                    status: 503,
-                    code: "store-unavailable",
-                });
-            }
-            try {
-                await store.writeConfig(config);
-            } catch (error) {
-                const message = error?.message ?? String(error);
-                logger?.warn?.(`github-app: saving settings failed: ${message}`);
-                throw new SettingsError(`写入插件存储失败：${message}`, { status: 500, code: "store-failed" });
-            }
-            return view(checked.warnings);
-        },
-
-        /**
-         * Remove the stored settings and cached installation tokens. The private
-         * key file the path points at is owned by the user and is left untouched.
+         * Remove only cached installation tokens. The App configuration lives
+         * in Cordis Config now, and the legacy config.json (when present) stays
+         * for migration fallback.
          * @returns {Promise<object>} resulting view.
          */
         async clear() {
             if (!store) {
-                throw new SettingsError("当前环境没有可用的插件存储，无法清除设置。", {
+                throw new SettingsError("当前环境没有可用的插件存储，无法清除令牌缓存。", {
                     status: 503,
                     code: "store-unavailable",
                 });
             }
             try {
-                await store.clear();
+                await store.clearTokens();
             } catch (error) {
                 const message = error?.message ?? String(error);
-                logger?.warn?.(`github-app: clearing settings failed: ${message}`);
-                throw new SettingsError(`清除插件存储失败：${message}`, { status: 500, code: "store-failed" });
+                logger?.warn?.(`github-app: clearing token cache failed: ${message}`);
+                throw new SettingsError(`清除令牌缓存失败：${message}`, { status: 500, code: "store-failed" });
+            }
+            return view();
+        },
+
+        /**
+         * Drop the legacy `config.json` once the native Config form has been
+         * saved. It is no longer a fallback after that point; keeping it could
+         * make an old configuration reappear if every form field is cleared.
+         * Token cache files and the user's private key file are untouched.
+         * @returns {Promise<object>} resulting view.
+         */
+        async clearLegacy() {
+            if (!store) {
+                throw new SettingsError("当前环境没有可用的插件存储，无法清理旧版设置。", {
+                    status: 503,
+                    code: "store-unavailable",
+                });
+            }
+            try {
+                if (typeof store.clearLegacyConfig === "function") await store.clearLegacyConfig();
+            } catch (error) {
+                const message = error?.message ?? String(error);
+                logger?.warn?.(`github-app: clearing legacy settings failed: ${message}`);
+                throw new SettingsError(`清除旧版设置失败：${message}`, { status: 500, code: "store-failed" });
             }
             return view();
         },

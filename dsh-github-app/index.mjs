@@ -15,7 +15,7 @@ import Schema from "@deepseek-ai/schemastery";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 
 import { pruneExpiredTokenCache } from "./src/cache.mjs";
-import { loadAppConfig, resolveScope } from "./src/config.mjs";
+import { loadConfiguredAppConfig, resolveScope } from "./src/config.mjs";
 import { runWithToken } from "./src/exec.mjs";
 import { createSettingsRoute, SETTINGS_ROUTE } from "./src/settings-route.mjs";
 import { createStore, resolveStoreDir } from "./src/store.mjs";
@@ -29,7 +29,7 @@ import {
     stringsFor,
 } from "./src/tool.mjs";
 
-/** Stable Cordis plugin name; also the settings-section id in the client half. */
+/** Stable Cordis plugin name. The client config page is keyed by the package name (`dsh-github-app`). */
 export const name = "github-app";
 
 /** Background sweep interval for expired token-cache files (30 minutes). */
@@ -49,6 +49,12 @@ export const DEFAULTS = Object.freeze({
     apiTimeoutMs: 20_000,
     execTimeoutMs: 120_000,
     maxOutputChars: 64_000,
+    appId: "",
+    installationId: "",
+    privateKeyPath: "",
+    apiBase: "",
+    gitUserName: "",
+    gitUserEmail: "",
 });
 
 /** Schemastery schema exported as `Config` (validated by Cordis at activation). */
@@ -58,6 +64,36 @@ export const Config = Schema.object({
     apiTimeoutMs: Schema.natural().min(1).default(DEFAULTS.apiTimeoutMs),
     execTimeoutMs: Schema.natural().min(1).default(DEFAULTS.execTimeoutMs),
     maxOutputChars: Schema.natural().min(1).default(DEFAULTS.maxOutputChars),
+    appId: Schema.string()
+        .default(DEFAULTS.appId)
+        .pattern(/^\s*\d*\s*$/u)
+        .description("GitHub App ID")
+        .volatile(),
+    installationId: Schema.string()
+        .default(DEFAULTS.installationId)
+        .pattern(/^\s*\d*\s*$/u)
+        .description("GitHub App installation ID")
+        .volatile(),
+    privateKeyPath: Schema.string()
+        .default(DEFAULTS.privateKeyPath)
+        .pattern(/^[^\r\n]*$/u)
+        .description("Path to the App private key file")
+        .volatile(),
+    apiBase: Schema.string()
+        .default(DEFAULTS.apiBase)
+        .pattern(/^\s*(?:https?:\/\/[^\s]+)?\s*$/u)
+        .description("GitHub API base URL; empty uses https://api.github.com")
+        .volatile(),
+    gitUserName: Schema.string()
+        .default(DEFAULTS.gitUserName)
+        .pattern(/^[^\r\n]*$/u)
+        .description("Optional Git commit author name")
+        .volatile(),
+    gitUserEmail: Schema.string()
+        .default(DEFAULTS.gitUserEmail)
+        .pattern(/^\s*(?:[^\s<>@]+@[^\s<>@]+)?\s*$/u)
+        .description("Optional Git commit author email")
+        .volatile(),
 });
 
 /**
@@ -110,7 +146,7 @@ async function resolveWorkingDirectory(ctx, args, exec, logger) {
  * not in `inject`.
  * @param {object} ctx - plugin context.
  * @param {ReturnType<typeof createStore>} store - plugin store.
- * @param {{ refreshBufferSeconds?: number }} [options] - settings/cache options.
+ * @param {{ refreshBufferSeconds?: number, getAppConfig?: () => Promise<object> }} [options] - settings/cache options.
  * @returns {void}
  */
 function mountSettingsRoute(ctx, store, options = {}) {
@@ -126,6 +162,7 @@ function mountSettingsRoute(ctx, store, options = {}) {
                 ctx: inner,
                 store,
                 refreshBufferSeconds: options.refreshBufferSeconds,
+                getAppConfig: options.getAppConfig,
             }),
         });
         if (typeof dispose === "function") {
@@ -139,18 +176,17 @@ function mountSettingsRoute(ctx, store, options = {}) {
 /**
  * Mount the `github_app_exec` tool and the settings route.
  * @param {import('@deepseek-ai/cordis').Context} ctx - host context.
- * @param {Record<string, unknown>} [rawConfig] - loader config.
+ * @param {Record<string, unknown>} [rawConfig] - resolved Cordis config (volatile references for page fields).
  * @returns {void}
  */
 export function apply(ctx, rawConfig = {}) {
-    const raw = rawConfig ?? {};
+    const config = rawConfig ?? {};
     const known = new Set(Object.keys(DEFAULTS));
-    for (const key of Object.keys(raw)) {
+    for (const key of Object.keys(config)) {
         if (!known.has(key)) {
             throw new Error(`${name}: unknown config key "${key}" (expected: ${[...known].join(", ")})`);
         }
     }
-    const config = Config(raw);
     const store = createStore({ dir: resolveStoreDir({ dir: config.storeDir, env: process.env }) });
     const text = stringsFor(optional(ctx, "i18n")?.locale);
     const logger = optional(ctx, "logger");
@@ -160,6 +196,7 @@ export function apply(ctx, rawConfig = {}) {
         apiTimeoutMs: config.apiTimeoutMs,
         logger,
     });
+    const loadConfig = () => loadConfiguredAppConfig(config, store);
 
     const sweepTokenCache = async () => {
         try {
@@ -202,7 +239,7 @@ export function apply(ctx, rawConfig = {}) {
                 render: (_args, value) => renderExec(value),
             },
             async execute(args, exec) {
-                const appConfig = await loadAppConfig(store);
+                const appConfig = await loadConfig();
                 const scope = resolveScope(args);
                 const cwd = await resolveWorkingDirectory(ctx, args, exec, logger);
                 return runWithToken({
@@ -232,7 +269,10 @@ export function apply(ctx, rawConfig = {}) {
         }),
     );
 
-    mountSettingsRoute(ctx, store, { refreshBufferSeconds: config.refreshBufferSeconds });
+    mountSettingsRoute(ctx, store, {
+        refreshBufferSeconds: config.refreshBufferSeconds,
+        getAppConfig: loadConfig,
+    });
 }
 
 export { mountSettingsRoute };

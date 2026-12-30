@@ -40,7 +40,7 @@ export async function createAppJwt(appId, privateKeyPath, { nowSeconds } = {}) {
         privateKey = await readFile(privateKeyPath, "utf8");
     } catch (error) {
         if (error?.code === "ENOENT") {
-            throw new Error(`私钥文件不存在：${privateKeyPath}。请在 Settings → GitHub App 检查私钥路径。`);
+            throw new Error(`私钥文件不存在：${privateKeyPath}。请在 Plugins → GitHub App → Settings 检查私钥路径。`);
         }
         throw new Error(`读取私钥文件失败（${privateKeyPath}）：${error?.message ?? String(error)}`);
     }

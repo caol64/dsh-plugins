@@ -21,15 +21,15 @@ function operations(state = {}) {
             calls.push(["settings"]);
             return { store: "plugin", configured: state.configured === true, writable: true };
         },
-        async save(input) {
-            calls.push(["save", input]);
-            if (state.fail) throw state.fail;
-            state.configured = true;
-            return this.settings();
-        },
         async clear() {
             calls.push(["clear"]);
+            if (state.fail) throw state.fail;
             state.configured = false;
+            return this.settings();
+        },
+        async clearLegacy() {
+            calls.push(["clear-legacy"]);
+            if (state.fail) throw state.fail;
             return this.settings();
         },
     };
@@ -42,26 +42,25 @@ test("the route path satisfies the carrier's exact-route grammar", () => {
     assert.equal(SETTINGS_ROUTE, "/api/dsh-github-app/settings");
 });
 
-test("the operations are exactly settings, save and clear", () => {
-    assert.deepEqual([...SETTINGS_OPERATIONS], ["settings", "save", "clear"]);
+test("the operations are exactly settings, clear and clear-legacy", () => {
+    assert.deepEqual([...SETTINGS_OPERATIONS], ["settings", "clear", "clear-legacy"]);
 });
 
-test("parseSettingsRequest defaults to settings and carries save/clear payloads", async () => {
+test("parseSettingsRequest defaults to settings and parses clear operations", async () => {
     assert.deepEqual(await parseSettingsRequest(post("")), { op: "settings", value: undefined });
     assert.deepEqual(await parseSettingsRequest(post('{"op":"settings"}')), { op: "settings", value: undefined });
-    const value = { appId: "1", installationId: "2", privateKeyPath: "/k", apiBase: "" };
-    assert.deepEqual(await parseSettingsRequest(post(JSON.stringify({ op: "save", value }))), {
-        op: "save",
-        value,
-    });
     assert.deepEqual(await parseSettingsRequest(post('{"op":"clear"}')), { op: "clear", value: undefined });
+    assert.deepEqual(await parseSettingsRequest(post('{"op":"clear-legacy"}')), {
+        op: "clear-legacy",
+        value: undefined,
+    });
 });
 
 test("parseSettingsRequest refuses malformed, oversized and unknown requests", async () => {
     await assert.rejects(parseSettingsRequest(post("{not json")), /not JSON/u);
     await assert.rejects(parseSettingsRequest(post("[]")), /not an object/u);
     await assert.rejects(parseSettingsRequest(post('{"op":"drop"}')), /unknown operation/u);
-    await assert.rejects(parseSettingsRequest(post(`{"op":"save","value":"${"x".repeat(20_000)}"}`)), /too large/u);
+    await assert.rejects(parseSettingsRequest(post(`{"op":"settings","value":"${"x".repeat(20_000)}"}`)), /too large/u);
 });
 
 test("handleSettingsRequest returns the view with no-store headers", async () => {
@@ -73,21 +72,20 @@ test("handleSettingsRequest returns the view with no-store headers", async () =>
     assert.deepEqual(await response.json(), { ok: true, store: "plugin", configured: true, writable: true });
 });
 
-test("handleSettingsRequest forwards save and clear", async () => {
+test("handleSettingsRequest forwards clear and clear-legacy", async () => {
     const ops = operations();
-    const saved = await handleSettingsRequest({ operations: ops }, post('{"op":"save","value":{"appId":"1"}}'));
-    assert.equal(saved.status, 200);
-    assert.deepEqual(ops.calls[0], ["save", { appId: "1" }]);
-    assert.equal((await saved.json()).configured, true);
-
     const cleared = await handleSettingsRequest({ operations: ops }, post('{"op":"clear"}'));
     assert.ok(ops.calls.some((call) => call[0] === "clear"));
     assert.equal((await cleared.json()).configured, false);
+
+    const legacy = await handleSettingsRequest({ operations: ops }, post('{"op":"clear-legacy"}'));
+    assert.equal(legacy.status, 200);
+    assert.ok(ops.calls.some((call) => call[0] === "clear-legacy"));
 });
 
 test("handleSettingsRequest maps bad requests and settings errors to status codes", async () => {
     const ops = operations({
-        fail: Object.assign(new Error("bad app id"), { status: 400, code: "invalid-settings" }),
+        fail: Object.assign(new Error("bad cache clear"), { status: 400, code: "invalid-settings" }),
     });
     const bad = await handleSettingsRequest({ operations: ops, onWarn: () => {} }, post("[]"));
     assert.equal(bad.status, 400);
@@ -96,11 +94,11 @@ test("handleSettingsRequest maps bad requests and settings errors to status code
     const warned = [];
     const rejected = await handleSettingsRequest(
         { operations: ops, onWarn: (message) => warned.push(message) },
-        post('{"op":"save","value":{}}'),
+        post('{"op":"clear"}'),
     );
     assert.equal(rejected.status, 400);
-    assert.deepEqual(await rejected.json(), { ok: false, code: "invalid-settings", message: "bad app id" });
-    assert.match(warned.join(" "), /settings save failed/u);
+    assert.deepEqual(await rejected.json(), { ok: false, code: "invalid-settings", message: "bad cache clear" });
+    assert.match(warned.join(" "), /settings clear failed/u);
 });
 
 test("createSettingsRoute wires operations to the store without host services", async (t) => {

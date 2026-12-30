@@ -1,14 +1,15 @@
 /**
- * The one Host route the GitHub App settings page calls.
+ * The Host route for the parts of the GitHub App page that are not Cordis
+ * configuration (token-cache status and clearing the cache).
  *
  * A static `dsh.client` bundle reaches the Host only through an exact Fetch
  * route (`POST /api/dsh-github-app/settings`). This module owns the wire
  * contract — path, request parsing, status mapping — so `index.mjs` stays a
  * thin mount and the browser has one documented endpoint.
  *
- * Only non-secret settings (App ID, Installation ID, private key PATH, API
- * base) cross this route. The private key contents and cached installation
- * tokens never do.
+ * The private-key contents and cached installation tokens never cross here.
+ * App settings themselves are edited through DSH's generated `configForms` and
+ * never travel through this route.
  */
 import { createSettingsOperations } from "./settings.mjs";
 
@@ -19,7 +20,7 @@ import { createSettingsOperations } from "./settings.mjs";
 export const SETTINGS_ROUTE = "/api/dsh-github-app/settings";
 
 /** Operations accepted in the POST body's `op` field. */
-export const SETTINGS_OPERATIONS = Object.freeze(["settings", "save", "clear"]);
+export const SETTINGS_OPERATIONS = Object.freeze(["settings", "clear", "clear-legacy"]);
 
 /** Upper bound for the JSON request body. */
 const MAX_BODY_BYTES = 16 * 1024;
@@ -62,7 +63,7 @@ export async function parseSettingsRequest(request) {
 
 /**
  * Handle one settings request.
- * @param {{ operations: { settings: Function, save: Function, clear: Function },
+ * @param {{ operations: { settings: Function, clear: Function, clearLegacy: Function },
  *   onWarn?: (message: string) => void }} dependencies - bound operations and logger hook.
  * @param {Request | { text: () => Promise<string> }} request - incoming request.
  * @returns {Promise<Response>} response.
@@ -76,10 +77,10 @@ export async function handleSettingsRequest({ operations, onWarn }, request) {
     }
     try {
         const view =
-            parsed.op === "save"
-                ? await operations.save(parsed.value)
-                : parsed.op === "clear"
-                  ? await operations.clear()
+            parsed.op === "clear"
+                ? await operations.clear()
+                : parsed.op === "clear-legacy"
+                  ? await operations.clearLegacy()
                   : await operations.settings();
         return json({ ok: true, ...view });
     } catch (error) {
@@ -112,13 +113,14 @@ function optional(ctx, key) {
 
 /**
  * Create the request handler for one plugin instance.
- * @param {{ ctx: object, store?: object, env?: Record<string, string | undefined>,
- *   refreshBufferSeconds?: number, now?: () => number }} options - route context, store, environment and cache settings.
+ * @param {{ ctx: object, store?: object, getAppConfig?: () => Promise<object>,
+ *   refreshBufferSeconds?: number, now?: () => number }} options - route context,
+ *   store, live app-config getter and cache settings.
  * @returns {(request: Request) => Promise<Response>} handler.
  */
-export function createSettingsRoute({ ctx, store, env = process.env, refreshBufferSeconds = 300, now }) {
+export function createSettingsRoute({ ctx, store, getAppConfig, refreshBufferSeconds = 300, now }) {
     const logger = optional(ctx, "logger");
-    const operations = createSettingsOperations({ store, env, logger, refreshBufferSeconds, now });
+    const operations = createSettingsOperations({ store, getAppConfig, logger, refreshBufferSeconds, now });
     const onWarn = (message) => optional(ctx, "logger")?.warn?.(`github-app: ${message}`);
     return (request) => handleSettingsRequest({ operations, onWarn }, request);
 }

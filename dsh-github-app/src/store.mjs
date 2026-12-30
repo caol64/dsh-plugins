@@ -67,6 +67,8 @@ export function resolveStoreDir({ dir = "", env = process.env } = {}) {
  *   readConfig: () => Promise<{ appId: string, installationId: string, privateKeyPath: string, apiBase: string,
  *     gitUserName: string, gitUserEmail: string } | undefined>,
  *   writeConfig: (config: object) => Promise<void>,
+ *   clearTokens: () => Promise<void>,
+ *   clearLegacyConfig: () => Promise<void>,
  *   clear: () => Promise<void>,
  *   describe: () => Promise<{ configured: boolean, writable: boolean, location: string, config?: object, failed?: boolean, error?: string }>
  * }} store.
@@ -95,7 +97,7 @@ export function createStore({ dir }) {
             document = JSON.parse(text);
         } catch {
             throw new Error(
-                `插件存储文件不是合法的 JSON，已拒绝使用（${configFile}）。请到 Settings → GitHub App 重新保存配置，或删除该文件。`,
+                `插件存储文件不是合法的 JSON，已拒绝使用（${configFile}）。请到 Plugins → GitHub App → Settings 重新保存配置，或删除该文件。`,
             );
         }
         return parseStoredConfig(document);
@@ -127,6 +129,22 @@ export function createStore({ dir }) {
         }
     };
 
+    const clearTokens = async () => {
+        try {
+            await rm(tokensDir, { recursive: true, force: true });
+        } catch (error) {
+            throw new Error(`清除令牌缓存失败：${error?.message ?? String(error)}`);
+        }
+    };
+
+    const clearLegacyConfig = async () => {
+        try {
+            await rm(configFile, { force: true });
+        } catch (error) {
+            throw new Error(`清除旧版设置文件失败：${error?.message ?? String(error)}`);
+        }
+    };
+
     const describe = async () => {
         try {
             const config = await readConfig();
@@ -144,5 +162,15 @@ export function createStore({ dir }) {
         }
     };
 
-    return { directory, configFile, tokensDir, readConfig, writeConfig, clear, describe };
+    return {
+        directory,
+        configFile,
+        tokensDir,
+        readConfig,
+        writeConfig,
+        clearTokens,
+        clearLegacyConfig,
+        clear,
+        describe,
+    };
 }

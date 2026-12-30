@@ -22,7 +22,7 @@ const API_HEADERS = Object.freeze({
 /** User-facing hints for the common HTTP failures from the token endpoint. */
 function httpHint(status) {
     if (status === 401) {
-        return "（检查 Settings → GitHub App 里的 App ID、私钥路径，以及系统时间是否准确）";
+        return "（检查 Plugins → GitHub App → Settings 里的 App ID、私钥路径，以及系统时间是否准确）";
     }
     if (status === 404) return "（检查 Installation ID 是否存在，并确认 App 仍安装在该账号下）";
     if (status === 422) return "（检查 repositories 是否已授权给该 App，以及 permissions 是否超出 App 的授权上限）";

@@ -36,7 +36,7 @@ test("createAppJwt signs a verifiable RS256 token with the configured key", asyn
 test("missing or invalid private keys produce actionable errors without key contents", async (t) => {
     const dir = await makeTempDir(t);
     const missing = path.join(dir, "missing.pem");
-    await assert.rejects(() => createAppJwt("1", missing), /私钥文件不存在.*Settings → GitHub App/u);
+    await assert.rejects(() => createAppJwt("1", missing), /私钥文件不存在.*Plugins → GitHub App → Settings/u);
     const bad = path.join(dir, "bad.pem");
     await (await import("node:fs/promises")).writeFile(bad, "not a pem key", { mode: 0o600 });
     await assert.rejects(() => createAppJwt("1", bad), /签名失败.*PEM 私钥/u);

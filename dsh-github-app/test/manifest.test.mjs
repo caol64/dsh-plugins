@@ -50,7 +50,10 @@ test("the manifest is a DSH bundle with a client half and one native tool", () =
     assert.equal(manifest.type, "module");
     assert.equal(manifest.main, "index.mjs");
     assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
-    assert.deepEqual(manifest.dsh.client, { platform: "web", immediately: true });
+    assert.deepEqual(manifest.dsh.client, {
+        platform: "web",
+        inject: ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-settings"],
+    });
     assert.deepEqual(manifest.dsh.tools, ["github_app_exec"]);
 });
 
@@ -118,12 +121,12 @@ test("display metadata exists in Chinese and English", () => {
     assert.doesNotMatch(zh.description, /max_tokens|raw_html/u);
 });
 
-test("the icon is a small self-contained SVG without scripts or text", () => {
+test("the icon is the requested self-contained SVG", () => {
     const iconPath = join(root, "icon.svg");
     const icon = readFileSync(iconPath, "utf8");
     assert.ok(statSync(iconPath).size < 256 * 1024);
     assert.match(icon, /<svg\b/u);
-    assert.match(icon, /viewBox="0 0 36 36"/u);
+    assert.match(icon, /viewBox="0 0 1024 1024"/u);
     assert.doesNotMatch(icon, /<(script|style|text|foreignObject|image)\b/iu);
     assert.doesNotMatch(icon, /\son[a-z]+=/iu);
 });

@@ -8,6 +8,7 @@ import {
     expandHome,
     inspectPrivateKeyFile,
     loadAppConfig,
+    loadConfiguredAppConfig,
     normalizeApiBase,
     normalizeAppId,
     normalizeInstallationId,
@@ -16,6 +17,7 @@ import {
     normalizeRepositories,
     normalizeSettingsInput,
     parseStoredConfig,
+    readLiveAppSettings,
     resolveScope,
 } from "../src/config.mjs";
 import { createStore } from "../src/store.mjs";
@@ -206,10 +208,10 @@ test("loadAppConfig reports missing, corrupt and valid configurations", async (t
     await assert.rejects(() => loadAppConfig(undefined), /没有可用的插件存储/u);
     const dir = await makeTempDir(t);
     const store = createStore({ dir });
-    await assert.rejects(() => loadAppConfig(store), /尚未配置 GitHub App.*Settings → GitHub App/u);
+    await assert.rejects(() => loadAppConfig(store), /尚未配置 GitHub App.*Plugins → GitHub App → Settings/u);
 
     await writeFile(store.configFile, "{broken", { mode: 0o600 });
-    await assert.rejects(() => loadAppConfig(store), /不是合法的 JSON.*Settings → GitHub App/u);
+    await assert.rejects(() => loadAppConfig(store), /不是合法的 JSON.*Plugins → GitHub App → Settings/u);
 
     const key = await makeKey(t, dir);
     const config = {
@@ -222,4 +224,65 @@ test("loadAppConfig reports missing, corrupt and valid configurations", async (t
     };
     await store.writeConfig(config);
     assert.deepEqual(await loadAppConfig(store), config);
+});
+
+test("live app settings prefer volatile Config values and never read legacy data when populated", async (t) => {
+    const dir = await makeTempDir(t);
+    const key = await makeKey(t, dir);
+    const live = {
+        appId: { get: () => " 11 " },
+        installationId: { get: () => "22" },
+        privateKeyPath: { get: () => key.privatePath },
+        apiBase: { get: () => "https://api.github.com/" },
+        gitUserName: { get: () => " Live " },
+        gitUserEmail: { get: () => "live@example.com" },
+    };
+    assert.deepEqual(readLiveAppSettings(live), {
+        appId: "11",
+        installationId: "22",
+        privateKeyPath: key.privatePath,
+        apiBase: "https://api.github.com/",
+        gitUserName: "Live",
+        gitUserEmail: "live@example.com",
+    });
+    const resolved = await loadConfiguredAppConfig(live, undefined);
+    assert.deepEqual(resolved, {
+        appId: "11",
+        installationId: "22",
+        privateKeyPath: key.privatePath,
+        apiBase: "https://api.github.com",
+        gitUserName: "Live",
+        gitUserEmail: "live@example.com",
+    });
+});
+
+test("a blank live Config may use the legacy store, but a partial live Config must validate itself", async (t) => {
+    const dir = await makeTempDir(t);
+    const key = await makeKey(t, dir);
+    const store = createStore({ dir });
+    const legacy = {
+        appId: "1",
+        installationId: "2",
+        privateKeyPath: key.privatePath,
+        apiBase: DEFAULT_API_BASE,
+        gitUserName: "",
+        gitUserEmail: "",
+    };
+    await store.writeConfig(legacy);
+    const blank = {
+        appId: { get: () => "" },
+        installationId: { get: () => "" },
+        privateKeyPath: { get: () => "" },
+        apiBase: { get: () => "" },
+        gitUserName: { get: () => "" },
+        gitUserEmail: { get: () => "" },
+    };
+    assert.deepEqual(await loadConfiguredAppConfig(blank, store), legacy);
+
+    const partial = {
+        ...blank,
+        appId: { get: () => "1" },
+    };
+    await assert.rejects(() => loadConfiguredAppConfig(partial, store), /INSTALLATION_ID/u);
+    await assert.rejects(() => loadConfiguredAppConfig(blank, undefined), /尚未配置 GitHub App/u);
 });

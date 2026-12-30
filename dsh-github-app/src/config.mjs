@@ -2,10 +2,10 @@
  * GitHub App configuration values and request-scope normalization.
  *
  * App settings (App ID, Installation ID, private key path, API base and the
- * optional Git commit identity) live in the plugin's own store and are edited
- * from the settings page; nothing in this module reads a config file or
- * environment variables. `DSH_HOME` only locates the default store directory
- * (see `./store.mjs`).
+ * optional Git commit identity) are volatile Cordis Config fields edited by
+ * the native settings form. Older releases stored them in the plugin-owned
+ * `config.json`; that document remains a read-only migration fallback until
+ * the user saves the config form. Token cache data stays in the plugin store.
  */
 import { access, stat } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -20,7 +20,7 @@ export const PERMISSION_LEVELS = Object.freeze(["read", "write", "admin"]);
 
 /** Where the user configures this plugin when it is not configured yet. */
 export const SETTINGS_HINT =
-    "请打开 Settings → GitHub App 填写 App ID、Installation ID 和私钥路径";
+    "请打开 Plugins → GitHub App → Settings 填写 App ID、Installation ID 和私钥路径";
 
 /** A GitHub App ID or installation ID is a decimal number. */
 const DIGITS = /^\d+$/u;
@@ -180,10 +180,10 @@ export async function inspectPrivateKeyFile(filePath) {
  */
 export function parseStoredConfig(document) {
     if (document === null || typeof document !== "object" || Array.isArray(document)) {
-        throw new Error("插件存储文件结构不正确（应为对象）。请到 Settings → GitHub App 重新保存配置。");
+        throw new Error("插件存储文件结构不正确（应为对象）。请到 Plugins → GitHub App → Settings 重新保存配置。");
     }
     if (document.version !== 1) {
-        throw new Error("插件存储文件版本不受支持（期望 1）。请到 Settings → GitHub App 重新保存配置。");
+        throw new Error("插件存储文件版本不受支持（期望 1）。请到 Plugins → GitHub App → Settings 重新保存配置。");
     }
     let appId;
     let installationId;
@@ -199,7 +199,7 @@ export function parseStoredConfig(document) {
         gitUserName = normalizeGitUserName(document.gitUserName);
         gitUserEmail = normalizeGitUserEmail(document.gitUserEmail);
     } catch (error) {
-        throw new Error(`插件存储文件字段无效：${error?.message ?? String(error)}。请到 Settings → GitHub App 重新保存配置。`);
+        throw new Error(`插件存储文件字段无效：${error?.message ?? String(error)}。请到 Plugins → GitHub App → Settings 重新保存配置。`);
     }
     return { appId, installationId, privateKeyPath, apiBase, gitUserName, gitUserEmail };
 }
@@ -317,4 +317,62 @@ export async function loadAppConfig(store) {
     }
     if (!config) throw new Error(`尚未配置 GitHub App。${SETTINGS_HINT}。`);
     return config;
+}
+
+/**
+ * Read the live app fields from volatile Config references (or plain values).
+ * @param {Record<string, unknown>} config - resolved plugin Config.
+ * @returns {{ appId: string, installationId: string, privateKeyPath: string, apiBase: string,
+ *   gitUserName: string, gitUserEmail: string }} raw app fields.
+ */
+export function readLiveAppSettings(config) {
+    const value = (field) => {
+        const source = config?.[field];
+        return source && typeof source === "object" && typeof source.get === "function" ? source.get() : source;
+    };
+    return {
+        appId: String(value("appId") ?? "").trim(),
+        installationId: String(value("installationId") ?? "").trim(),
+        privateKeyPath: String(value("privateKeyPath") ?? "").trim(),
+        apiBase: String(value("apiBase") ?? "").trim(),
+        gitUserName: String(value("gitUserName") ?? "").trim(),
+        gitUserEmail: String(value("gitUserEmail") ?? "").trim(),
+    };
+}
+
+/**
+ * Resolve the app configuration used by a tool call.
+ *
+ * The live Config fields win. When every field is empty, an older
+ * `config.json` in the plugin store is accepted as a migration fallback. A
+ * partially filled Config is validated as-is, so a typo never silently falls
+ * back to stale values.
+ * @param {Record<string, unknown>} config - resolved plugin Config (volatile references or plain values).
+ * @param {{ readConfig: () => Promise<object | undefined> } | undefined} store - plugin store for legacy config.
+ * @param {{ env?: Record<string, string | undefined> }} [options] - environment for `~` expansion.
+ * @returns {Promise<{ appId: string, installationId: string, privateKeyPath: string, apiBase: string,
+ *   gitUserName: string, gitUserEmail: string }>} normalized app config.
+ * @throws {Error} with an actionable message when missing or invalid.
+ */
+export async function loadConfiguredAppConfig(config, store, { env = process.env } = {}) {
+    const raw = readLiveAppSettings(config);
+    const configured = Object.values(raw).some((value) => value !== "");
+    if (configured) {
+        try {
+            return normalizeSettingsInput(raw, { env });
+        } catch (error) {
+            throw new Error(`${error?.message ?? String(error)}。${SETTINGS_HINT}。`);
+        }
+    }
+    if (store) {
+        let legacy;
+        try {
+            legacy = await store.readConfig();
+        } catch (error) {
+            const message = error?.message ?? String(error);
+            throw new Error(message.includes("Settings") ? message : `${message}。${SETTINGS_HINT}。`);
+        }
+        if (legacy) return legacy;
+    }
+    throw new Error(`尚未配置 GitHub App。${SETTINGS_HINT}。`);
 }

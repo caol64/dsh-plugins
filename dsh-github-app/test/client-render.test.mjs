@@ -1,16 +1,33 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import path from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { capturedRegistration, PLATFORM_SEEDS } from "./client-seeds.mjs";
 
-const ROOT = path.join(import.meta.dirname, "..");
-const SOURCE = readFileSync(path.join(ROOT, "client.js"), "utf8");
+const ROOT = join(import.meta.dirname, "..");
+const SOURCE = readFileSync(join(ROOT, "client.js"), "utf8");
 
-function mount({ source = SOURCE, localeId = "zh-CN" } = {}) {
+const READY_VALUES = {
+    appId: "1",
+    installationId: "2",
+    privateKeyPath: "/tmp/private-key.pem",
+    apiBase: "https://api.github.com",
+    gitUserName: "",
+    gitUserEmail: "",
+};
+
+function fakeForm(snapshot) {
+    return {
+        getSnapshot: () => snapshot,
+        subscribe: () => () => {},
+        mutate: async () => true,
+    };
+}
+
+function mount({ source = SOURCE, localeId = "zh-CN", snapshot } = {}) {
     const registration = capturedRegistration(source);
     const instance = registration.factory((spec) => {
         if (spec === PLATFORM_SEEDS[0]) return React;
@@ -22,27 +39,42 @@ function mount({ source = SOURCE, localeId = "zh-CN" } = {}) {
         subscribe: () => () => {},
         register: () => () => {},
     };
+    const form = fakeForm(
+        snapshot ?? {
+            status: "ready",
+            value: READY_VALUES,
+            revision: 3,
+            writable: true,
+        },
+    );
     const ctx = {
         locale,
         get: (key) => (key === "locale" ? locale : undefined),
+        configForms: {
+            get: () => form,
+            whileServed: (namespaces, register) => register(new Set(namespaces)),
+        },
         slots: {
             register: (options, Component) => {
                 registered.push({ options, Component });
+                return () => {};
+            },
+            inject: (key, callback) => {
+                callback();
                 return () => {};
             },
         },
         effect: (fn) => fn(),
     };
     instance.apply(ctx);
-    assert.equal(registered.length, 1, "expected exactly one settings.section registration");
+    assert.equal(registered.length, 1, "expected exactly one plugins.bundle.config registration");
     return { Entry: registered[0].Component, options: registered[0].options };
 }
 
 test("real React renders the settings page in Chinese", () => {
     const { Entry } = mount();
-    const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     assert.ok(html.length > 0);
-    assert.match(html, /GitHub App/u);
     assert.match(html, /App ID/u);
     assert.match(html, /Installation ID/u);
     assert.match(html, /私钥文件路径/u);
@@ -54,35 +86,57 @@ test("real React renders the settings page in Chinese", () => {
     assert.match(html, /git\.config 的 user\.name \/ user\.email/u);
     assert.match(html, /不会修改 ~\/\.gitconfig/u);
     assert.match(html, /保存/u);
-    assert.match(html, /清除/u);
+    assert.match(html, /重新载入/u);
+    // The detail page already owns the title/breadcrumb; the form is the whole
+    // content. No page title, intro paragraph, status line, or card wrapper.
+    assert.doesNotMatch(html, /class="gha-(?:title|intro|card|state)"/u);
+    assert.doesNotMatch(html, /设置保存在本插件自己的存储目录中/u);
+    assert.doesNotMatch(html, /已配置/u);
 });
 
 test("real React renders the settings page in English", () => {
     const { Entry } = mount({ localeId: "en" });
-    const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     assert.match(html, /Private key path/u);
     assert.match(html, /Git username \(optional\)/u);
     assert.match(html, /Git email \(optional\)/u);
     assert.match(html, /git\.config/u);
     assert.match(html, /Save/u);
-    assert.match(html, /Clear/u);
+    assert.match(html, /Reload/u);
+    assert.doesNotMatch(html, /class="gha-(?:title|intro|card|state)"/u);
+    assert.doesNotMatch(html, /Settings live in this plugin's own store/u);
+    assert.doesNotMatch(html, /Configured/u);
 });
 
-test("the entry returns an element tree that React accepts", () => {
+test("the Native Config form renders its values and save controls", () => {
     const { Entry } = mount();
-    const tree = Entry({ close() {} });
-    assert.notEqual(typeof tree, "function");
-    const errors = [];
-    const original = console.error;
-    console.error = (...args) => errors.push(args.map(String).join(" "));
-    let html;
-    try {
-        html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
-    } finally {
-        console.error = original;
-    }
-    assert.ok(html.length > 0);
-    assert.deepEqual(errors.filter((line) => /valid as a React child/u.test(line)), []);
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
+    assert.match(html, /value="1"/u);
+    assert.match(html, /value="2"/u);
+    assert.match(html, /value="\/tmp\/private-key\.pem"/u);
+    assert.match(html, /value="https:\/\/api\.github\.com"/u);
+    assert.match(html, /name="appId"/u);
+    assert.match(html, /name="installationId"/u);
+    assert.match(html, /name="privateKeyPath"/u);
+    assert.match(html, /name="apiBase"/u);
+    assert.match(html, /name="gitUserName"/u);
+    assert.match(html, /name="gitUserEmail"/u);
+    assert.doesNotMatch(html, /disabled=""[^>]*name="appId"/u);
+});
+
+test("a Host that does not serve a writable form disables saving and explains why", () => {
+    const { Entry } = mount({
+        snapshot: {
+            status: "ready",
+            value: READY_VALUES,
+            revision: 2,
+            writable: false,
+        },
+    });
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
+    assert.match(html, /当前 profile 的配置不可写/u);
+    assert.match(html, /disabled=""[^>]*name="appId"/u);
+    assert.match(html, /<button[^>]*disabled=""[^>]*>保存<\/button>/u);
 });
 
 test("a page that throws renders the explanation instead of blank", () => {
@@ -96,7 +150,7 @@ test("a page that throws renders the explanation instead of blank", () => {
     console.error = () => {};
     let html;
     try {
-        html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+        html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     } finally {
         console.error = original;
     }
@@ -105,18 +159,12 @@ test("a page that throws renders the explanation instead of blank", () => {
 });
 
 test("the settings page renders cached token summaries without token values", () => {
-    const initialState = {
+    const state = {
         status: "ready",
         configured: true,
         writable: true,
         store: "plugin",
         location: "/store",
-        appId: "1",
-        installationId: "2",
-        privateKeyPath: "/tmp/private-key.pem",
-        apiBase: "https://api.github.com",
-        gitUserName: "Lei",
-        gitUserEmail: "lei@example.com",
         tokenCache: {
             directory: "/store/tokens",
             entries: [
@@ -145,29 +193,10 @@ test("the settings page renders cached token summaries without token values", ()
         },
     };
     const marker = 'const [state, setState] = useState({ status: "loading" });';
-    const draftMarker = `const [draft, setDraft] = useState({
-                appId: "",
-                installationId: "",
-                privateKeyPath: "",
-                apiBase: "",
-                gitUserName: "",
-                gitUserEmail: "",
-            });`;
-    const source = SOURCE.replace(marker, `const [state, setState] = useState(${JSON.stringify(initialState)});`).replace(
-        draftMarker,
-        `const [draft, setDraft] = useState(${JSON.stringify({
-            appId: "1",
-            installationId: "2",
-                privateKeyPath: "/tmp/private-key.pem",
-            apiBase: "https://api.github.com",
-            gitUserName: "Lei",
-            gitUserEmail: "lei@example.com",
-        })});`,
-    );
-    assert.notEqual(source, SOURCE, "could not inject the ready state");
-    assert.ok(source.includes('"gitUserName":"Lei"'), "could not inject the draft identity");
+    const source = SOURCE.replace(marker, `const [state, setState] = useState(${JSON.stringify(state)});`);
+    assert.notEqual(source, SOURCE, "could not inject the ready cache state");
     const { Entry } = mount({ source });
-    const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     assert.match(html, /令牌缓存/u);
     assert.match(html, /刷新状态/u);
     assert.match(html, /有效/u);
@@ -178,16 +207,14 @@ test("the settings page renders cached token summaries without token values", ()
     assert.match(html, /App 默认权限/u);
     assert.match(html, /缓存文件异常/u);
     assert.match(html, /token-broken\.json/u);
-    assert.match(html, /value="Lei"/u);
-    assert.match(html, /value="lei@example\.com"/u);
-    assert.match(html, /placeholder="Your Name"/u);
-    assert.match(html, /placeholder="you@example\.com"/u);
+    assert.match(html, /清除令牌缓存/u);
     assert.equal(html.includes("secret-token"), false);
 
     const english = mount({ source, localeId: "en" });
-    const englishHtml = renderToStaticMarkup(React.createElement(english.Entry, { close() {} }));
+    const englishHtml = renderToStaticMarkup(React.createElement(english.Entry, { view: "page" }));
     assert.match(englishHtml, /Token cache/u);
     assert.match(englishHtml, /Refresh/u);
     assert.match(englishHtml, /Valid/u);
     assert.match(englishHtml, /Needs refresh/u);
+    assert.match(englishHtml, /Clear token cache/u);
 });

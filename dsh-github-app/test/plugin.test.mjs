@@ -12,14 +12,34 @@ test("the plugin declares only the tools service and the github_app_exec tool", 
     assert.equal(plugin.name, "github-app");
     assert.deepEqual(plugin.inject, ["tools"]);
     assert.deepEqual(Object.keys(plugin.DEFAULTS).sort(), [
+        "apiBase",
         "apiTimeoutMs",
+        "appId",
         "execTimeoutMs",
+        "gitUserEmail",
+        "gitUserName",
+        "installationId",
         "maxOutputChars",
+        "privateKeyPath",
         "refreshBufferSeconds",
         "storeDir",
     ]);
     assert.equal(plugin.DEFAULTS.execTimeoutMs, 120_000);
-    assert.deepEqual(plugin.Config({}), plugin.DEFAULTS);
+    const config = plugin.Config({});
+    assert.equal(config.storeDir, plugin.DEFAULTS.storeDir);
+    assert.equal(config.refreshBufferSeconds, 300);
+    assert.equal(config.apiTimeoutMs, 20_000);
+    assert.equal(config.execTimeoutMs, 120_000);
+    assert.equal(config.maxOutputChars, 64_000);
+    assert.equal(config.appId.get(), "");
+    assert.equal(config.installationId.get(), "");
+    assert.equal(config.privateKeyPath.get(), "");
+    assert.equal(config.apiBase.get(), "");
+    assert.equal(config.gitUserName.get(), "");
+    assert.equal(config.gitUserEmail.get(), "");
+    for (const field of ["appId", "installationId", "privateKeyPath", "apiBase", "gitUserName", "gitUserEmail"]) {
+        assert.equal(plugin.Config.dict[field].meta.volatile, true, `${field} must be a live settings field`);
+    }
 });
 
 test("Config rejects invalid numeric values", () => {
@@ -46,7 +66,7 @@ test("apply registers exactly the github_app_exec tool and mounts the settings r
             },
         },
     });
-    plugin.apply(ctx, { storeDir: dir });
+    plugin.apply(ctx, plugin.Config({ storeDir: dir }));
     assert.deepEqual(tools.map((tool) => tool.name), ["github_app_exec"]);
     assert.equal(tools[0].presentCall({ command: ["gh", "pr", "list"] }).kind, "execute");
     assert.equal(routes.length, 1);
@@ -73,7 +93,7 @@ test("apply still registers the tool without a web connection carrier", async (t
     const dir = await makeTempDir(t);
     const tools = [];
     const { ctx, record } = fakeContext({ tools });
-    plugin.apply(ctx, { storeDir: dir });
+    plugin.apply(ctx, plugin.Config({ storeDir: dir }));
     assert.deepEqual(tools.map((tool) => tool.name), ["github_app_exec"]);
     assert.equal(record.injectedDeps.some((deps) => deps.includes("connection")), true);
 });
@@ -81,18 +101,21 @@ test("apply still registers the tool without a web connection carrier", async (t
 test("apply rejects unknown config keys loudly", async (t) => {
     const dir = await makeTempDir(t);
     const { ctx } = fakeContext({ tools: [] });
-    assert.throws(() => plugin.apply(ctx, { storeDir: dir, apiToken: "x" }), /unknown config key "apiToken"/u);
+    assert.throws(
+        () => plugin.apply(ctx, plugin.Config({ storeDir: dir, apiToken: "x" })),
+        /unknown config key "apiToken"/u,
+    );
 });
 
 test("github_app_exec reports an unconfigured app with a settings hint", async (t) => {
     const dir = await makeTempDir(t);
     const tools = [];
     const { ctx } = fakeContext({ tools });
-    plugin.apply(ctx, { storeDir: dir });
+    plugin.apply(ctx, plugin.Config({ storeDir: dir }));
     const execTool = tools.find((tool) => tool.name === "github_app_exec");
     await assert.rejects(
         () => execTool.execute({ command: ["true"] }, { signal: undefined }),
-        /尚未配置 GitHub App.*Settings → GitHub App/u,
+        /尚未配置 GitHub App.*Plugins → GitHub App → Settings/u,
     );
 });
 
@@ -128,7 +151,7 @@ test("github_app_exec uses the stored settings and injects the token into the ch
         };
     };
     try {
-        plugin.apply(ctx, { storeDir: store.directory });
+        plugin.apply(ctx, plugin.Config({ storeDir: store.directory }));
         const tool = tools.find((entry) => entry.name === "github_app_exec");
         const script = `
             process.stdout.write(JSON.stringify({
@@ -179,7 +202,7 @@ test("apply sweeps expired token cache files on startup", async (t) => {
 
     const tools = [];
     const { ctx, record } = fakeContext({ tools });
-    plugin.apply(ctx, { storeDir: store.directory });
+    plugin.apply(ctx, plugin.Config({ storeDir: store.directory }));
     try {
         const deadline = Date.now() + 2_000;
         let removed = false;
