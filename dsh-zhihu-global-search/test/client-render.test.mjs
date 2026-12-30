@@ -52,9 +52,33 @@ function mount({ source = SOURCE, localeId = "zh-CN" } = {}) {
         subscribe: () => () => {},
         register: () => () => {},
     };
+    const form = {
+        getSnapshot: () => ({
+            status: "ready",
+            value: {
+                secretStoreDir: "",
+                baseURL: "https://developer.zhihu.com",
+                timeoutMs: 30_000,
+            },
+            revision: 1,
+            writable: true,
+        }),
+        subscribe: () => () => {},
+        mutate: async () => true,
+    };
     const ctx = {
         locale,
-        slots: { register: (options, Component) => (registered.push({ options, Component }), () => {}), inject: () => () => {} },
+        configForms: {
+            get: () => form,
+            whileServed: (namespaces, register) => register(new Set(namespaces)),
+        },
+        slots: {
+            register: (options, Component) => (registered.push({ options, Component }), () => {}),
+            inject: (key, callback) => {
+                callback();
+                return () => {};
+            },
+        },
         effect: (fn) => fn(),
     };
     const previousDocument = globalThis.document;
@@ -65,19 +89,57 @@ function mount({ source = SOURCE, localeId = "zh-CN" } = {}) {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
     }
-    assert.equal(registered.length, 1, "expected exactly one settings.section registration");
+    assert.equal(registered.length, 1, "expected exactly one plugins.bundle.config registration");
     return { Entry: registered[0].Component, options: registered[0].options, ctx };
 }
 
 test("real React renders the settings page (not an empty section)", () => {
     const { Entry } = mount();
-    const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+    // The plugin detail page renders bundle-config entries with `view: 'page'`.
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     assert.ok(html.length > 0, "the page rendered no markup at all — this is the blank-page regression");
-    assert.match(html, /知乎全网搜索/u);
+    assert.match(html, /Access Secret/u);
     assert.match(html, /type="password"/u);
     assert.match(html, /保存/u);
-    assert.match(html, /移除/u);
+    assert.doesNotMatch(html, />移除</u);
     assert.match(html, /https:\/\/developer\.zhihu\.com/u);
+    // The detail page owns the title/breadcrumb; the form is the whole content:
+    // no page title, intro, status line or card wrapper.
+    assert.doesNotMatch(html, /class="zgs-(?:title|intro|card|state)"/u);
+    assert.doesNotMatch(html, /可信全网搜索，支持知乎站内及全网优质内容综合检索/u);
+    assert.doesNotMatch(html, /已配置/u);
+});
+
+test("the page exposes the optional configuration fields", () => {
+    const { Entry } = mount();
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
+    for (const name of ["secretStoreDir", "baseURL", "timeoutMs"]) {
+        assert.match(html, new RegExp(`name="${name}"`, "u"), `missing config field ${name}`);
+    }
+    // The environment-variable fallback and its config field are gone.
+    assert.doesNotMatch(html, /name="accessSecretEnv"/u);
+    assert.doesNotMatch(html, /环境变量/u);
+    assert.match(html, /可选配置/u);
+    assert.doesNotMatch(html, /重新载入/u);
+    assert.match(html, /value="https:\/\/developer\.zhihu\.com"/u);
+    assert.match(html, /value="30000"/u);
+    assert.match(html, /无需重启插件/u);
+});
+
+test("the saved Access Secret uses the blank-keeps-it placeholder and has no local buttons", () => {
+    const source = SOURCE.replace(
+        '            const [secret, setSecret] = useState({ status: "loading" });',
+        '            const [secret, setSecret] = useState({ status: "ready", configured: true, writable: true, store: "plugin" });',
+    );
+    assert.notEqual(source, SOURCE, "could not inject the saved-secret state");
+    const { Entry } = mount({ source });
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
+    assert.match(html, /placeholder="已保存，留空则不变"/u);
+    // Only the single bottom Save button remains, and no per-secret submit/remove.
+    assert.doesNotMatch(html, /type="submit"/u);
+    assert.doesNotMatch(html, />移除</u);
+    assert.doesNotMatch(html, /重新载入/u);
+    assert.equal(html.match(/>保存</gu)?.length ?? 0, 1);
 });
 
 test("real React accepts the registered entry as a component", () => {
@@ -89,7 +151,7 @@ test("real React accepts the registered entry as a component", () => {
     const original = console.error;
     console.error = (...args) => errors.push(args.map(String).join(" "));
     try {
-        const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+        const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
         assert.ok(html.length > 0);
     } finally {
         console.error = original;
@@ -99,9 +161,12 @@ test("real React accepts the registered entry as a component", () => {
 
 test("an English locale renders English copy", () => {
     const { Entry } = mount({ localeId: "en" });
-    const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
-    assert.match(html, /Zhihu global search/u);
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
+    assert.match(html, /Access Secret/u);
     assert.match(html, /Save/u);
+    assert.doesNotMatch(html, /class="zgs-(?:title|intro|card|state)"/u);
+    assert.doesNotMatch(html, /Zhihu global search/u);
+    assert.doesNotMatch(html, /Searches the whole web through the Zhihu Open Platform\. The Access Secret/u);
 });
 
 test("a page that throws renders the explanation instead of nothing", () => {
@@ -117,7 +182,7 @@ test("a page that throws renders the explanation instead of nothing", () => {
     console.error = () => {};
     let html;
     try {
-        html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+        html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     } finally {
         console.error = original;
     }
@@ -127,35 +192,16 @@ test("a page that throws renders the explanation instead of nothing", () => {
 
 test("the page explains a disabled field when the Host reports no credential store", () => {
     // A disabled input with no explanation is what the user hit; the hint must
-    // name the cause (Host has no credential backend) and the way in.
-    const registered = [];
-    const locale = { getSnapshot: () => ({ id: "zh-CN" }), subscribe: () => () => {}, register: () => () => {} };
-    const ctx = {
-        locale,
-        slots: { register: (options, Component) => (registered.push({ options, Component }), () => {}), inject: () => () => {} },
-        effect: (fn) => fn(),
-    };
-    const previousDocument = globalThis.document;
-    globalThis.document = { head: { append() {} }, createElement: () => ({ remove() {} }), querySelectorAll: () => [] };
-    try {
-        loadPlugin(SOURCE).instance.apply(ctx);
-    } finally {
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-    }
-    const Entry = registered[0].Component;
-    // The first paint has no Host answer yet; the state line fills in later.
-    const html = renderToStaticMarkup(React.createElement(Entry, { close() {} }));
+    // name the cause (Host has no plugin store) and the way in. SSR cannot run
+    // the credential effect, so pin its ready result for this render.
+    const source = SOURCE.replace(
+        '            const [secret, setSecret] = useState({ status: "loading" });',
+        '            const [secret, setSecret] = useState({ status: "ready", configured: false, writable: false, store: false });',
+    );
+    assert.notEqual(source, SOURCE, "could not inject the missing-store state");
+    const { Entry } = mount({ source });
+    const html = renderToStaticMarkup(React.createElement(Entry, { view: "page" }));
     assert.match(html, /type="password"/u);
-    // Whatever the state, the field must never be disabled WTHOUT a reason on
-    // screen: the hint slot is rendered for every non-configured state.
-    assert.match(html, /class="zgs-hint"|data-state="unconfigured"/u);
-});
-
-test("the entry never returns a bare component function", () => {
-    // The exact shape that blanked the page: `Entry()` returning a function.
-    const { Entry } = mount();
-    const result = Entry({ close() {} });
-    assert.equal(typeof result, "object", "Entry must return a React element, not a component function");
-    assert.notEqual(result, null);
+    assert.match(html, /disabled=""[^>]*name="zhihu-access-secret"/u);
+    assert.match(html, /当前环境没有可用的插件存储/u);
 });

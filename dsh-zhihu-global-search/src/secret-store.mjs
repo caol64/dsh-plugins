@@ -196,3 +196,55 @@ export function createSecretStore({ dir }) {
         },
     };
 }
+
+/**
+ * A store handle whose directory follows a live configuration value.
+ *
+ * `secretStoreDir` is volatile: changing it in the settings page must take
+ * effect on the next secret read/write without remounting this plugin. The
+ * handle resolves the current directory for every operation and keeps one
+ * store object per directory.
+ * @param {{ resolveDir: () => string | undefined }} options - current directory resolver.
+ * @returns {{ readonly directory: string, describe: Function, read: Function,
+ *   write: (value: string) => Promise<void>, clear: () => Promise<void> }} store handle.
+ */
+export function createDynamicSecretStore({ resolveDir }) {
+    let currentDir;
+    let currentStore;
+    const current = () => {
+        const dir = resolveDir();
+        if (typeof dir !== "string" || dir.trim() === "") {
+            currentDir = undefined;
+            currentStore = undefined;
+            return undefined;
+        }
+        if (dir !== currentDir) {
+            currentDir = dir;
+            currentStore = createSecretStore({ dir });
+        }
+        return currentStore;
+    };
+    return {
+        get directory() {
+            return current()?.directory ?? "";
+        },
+        describe: async () => {
+            const store = current();
+            return store ? store.describe() : { configured: false, writable: false };
+        },
+        read: async () => {
+            const store = current();
+            return store ? store.read() : undefined;
+        },
+        write: async (value) => {
+            const store = current();
+            if (!store) throw new Error("当前环境没有可用的插件存储。");
+            await store.write(value);
+        },
+        clear: async () => {
+            const store = current();
+            if (!store) throw new Error("当前环境没有可用的插件存储。");
+            await store.clear();
+        },
+    };
+}

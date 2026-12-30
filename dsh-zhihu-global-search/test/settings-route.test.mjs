@@ -36,7 +36,6 @@ function operations(state = {}) {
         async settings() {
             calls.push(["settings"]);
             return {
-                ref: "ZHIHU_ACCESS_SECRET",
                 configured: store.value !== undefined,
                 writable: true,
                 store: true,
@@ -51,7 +50,7 @@ function operations(state = {}) {
         async clear() {
             calls.push(["clear"]);
             store.value = undefined;
-            return { ref: "ZHIHU_ACCESS_SECRET", configured: false, writable: true, store: true };
+            return { configured: false, writable: true, store: true };
         },
     };
 }
@@ -92,7 +91,6 @@ test("the read operation answers the view and never a value", async () => {
     const body = await response.json();
     assert.deepEqual(body, {
         ok: true,
-        ref: "ZHIHU_ACCESS_SECRET",
         configured: true,
         writable: true,
         store: true,
@@ -116,7 +114,6 @@ test("clear removes the stored value", async () => {
     const response = await handleSettingsRequest({ operations: ops }, post('{"op":"clear"}'));
     assert.deepEqual(await response.json(), {
         ok: true,
-        ref: "ZHIHU_ACCESS_SECRET",
         configured: false,
         writable: true,
         store: true,
@@ -150,13 +147,13 @@ test("a refused write is a 500 with the provider message redacted by the operati
 test("a missing credential store answers 503 so the page can explain it", async () => {
     const ops = {
         async settings() {
-            return { ref: "ZHIHU_ACCESS_SECRET", configured: false, writable: false, store: false };
+            return { configured: false, writable: false, store: false };
         },
         async save() {
-            throw new Error("当前环境没有可用的凭据存储，请改写环境变量 accessSecretEnv 指定的变量。");
+            throw new Error("当前环境没有可用的插件存储。");
         },
         async clear() {
-            return { ref: "ZHIHU_ACCESS_SECRET", configured: false, writable: false, store: false };
+            return { configured: false, writable: false, store: false };
         },
     };
     const response = await handleSettingsRequest({ operations: ops }, post('{"op":"save","value":"x"}'));
@@ -185,7 +182,7 @@ test("the route writes into this plugin's own store and reports its location", a
             },
         },
     );
-    const handler = createSettingsRoute({ ctx, store, ref: "ZHIHU_ACCESS_SECRET" });
+    const handler = createSettingsRoute({ ctx, store });
     const secret = "zhihu-hidden-value";
     const saved = await (await handler(post(JSON.stringify({ op: "save", value: secret })))).json();
     assert.equal(saved.ok, true);
@@ -196,7 +193,7 @@ test("the route writes into this plugin's own store and reports its location", a
     for (const value of Object.values(saved)) assert.notEqual(value, secret);
     assert.equal(await store.read(), secret);
 
-    // The request cannot choose the environment fallback name either.
+    // The request cannot choose a credential reference either.
     await handler(post(JSON.stringify({ op: "save", value: "second-value", ref: "OTHER_PLUGIN_SECRET" })));
     assert.equal(await store.read(), "second-value");
 

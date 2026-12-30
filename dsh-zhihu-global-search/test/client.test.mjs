@@ -52,6 +52,25 @@ function strictService(members) {
     });
 }
 
+/** The client's own Config form; only the shape the page reads is needed here. */
+function fakeForm(snapshot) {
+    let current = snapshot ?? {
+        status: "ready",
+        value: {
+            secretStoreDir: "",
+            baseURL: "https://developer.zhihu.com",
+            timeoutMs: 30_000,
+        },
+        revision: 1,
+        writable: true,
+    };
+    return {
+        getSnapshot: () => current,
+        subscribe: () => () => {},
+        mutate: async () => true,
+    };
+}
+
 /**
  * The React stand-in handed to the factory.
  *
@@ -140,26 +159,53 @@ const ReactShim = {
 /**
  * Run the client factory with the given `require` and a minimal host.
  * @param {(spec: string) => unknown} require - the module resolver.
- * @param {{ locale?: object }} [options] - service overrides.
+ * @param {{ locale?: object, deferInject?: boolean }} [options] - service overrides.
  * @returns {{ ctx: object, registered: { options: object, Component: Function }[], registry: object }} the fake host.
  */
 function bootClient(requireFn, options = {}) {
     const registration = capturedRegistration(SOURCE);
     const registered = [];
+    const injectedSlots = [];
+    const pendingInject = [];
+    const watchedNamespaces = [];
+    const pendingServed = [];
     const styles = [];
     // The real service is the slot system's LocaleFace: `getSnapshot()` +
     // `subscribe()` + `register()`. It has NO `getLocale()`.
     const locale = options.locale ?? realLocaleService("zh-CN");
+    const form = options.form ?? fakeForm();
     const ctx = {
-        inject: ["slots", "locale"],
+        inject: ["slots", "locale", "configForms"],
         get: (key) => (key === "locale" ? locale : undefined),
         locale,
+        configForms: {
+            get: () => form,
+            whileServed: (namespaces, register) => {
+                watchedNamespaces.push([...namespaces]);
+                if (options.deferServed === true) {
+                    pendingServed.push({ namespaces: [...namespaces], register });
+                    return () => {};
+                }
+                return register(new Set(namespaces));
+            },
+        },
         slots: {
             register: (options_, Component) => {
                 registered.push({ options: options_, Component });
                 return () => {};
             },
-            inject: () => () => {},
+            // The real service invokes the callback once the slot is declared.
+            // `deferInject` keeps it pending so a test can assert that the page
+            // waits for the declaration instead of registering too early.
+            inject: (key, callback) => {
+                injectedSlots.push(key);
+                if (options.deferInject === true) {
+                    pendingInject.push({ key, callback });
+                    return () => {};
+                }
+                callback();
+                return () => {};
+            },
         },
         effect: (fn) => {
             const dispose = fn();
@@ -193,7 +239,18 @@ function bootClient(requireFn, options = {}) {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
     }
-    return { ctx, registered, registry: { styles, registration } };
+    return {
+        ctx,
+        registered,
+        registry: {
+            styles,
+            registration,
+            injectedSlots,
+            pendingInject,
+            watchedNamespaces,
+            pendingServed,
+        },
+    };
 }
 
 test("the factory id is the package name", () => {
@@ -218,52 +275,74 @@ test("require() appears only as code, never in the doc comments that explain the
 test("the factory loads with only the platform seeds available", () => {
     const { registered, registry } = bootClient(seedRequire(PLATFORM_SEEDS));
     assert.equal(registered.length, 1, "expected exactly one slot registration");
-    assert.equal(registered[0].options.name, "settings.section");
-    assert.equal(registered[0].options.id, "zhihu-global-search");
-    assert.equal(registered[0].options.order, 25);
-    assert.equal(typeof registered[0].options.label, "function");
-    assert.equal(registered[0].options.label(), "知乎全网搜索");
+    // The configuration page belongs to the plugin's own detail page, keyed by
+    // the bundle package name — not to the global Settings list.
+    assert.equal(registered[0].options.name, "plugins.bundle.config");
+    assert.equal(registered[0].options.key, "dsh-zhihu-global-search");
+    assert.equal("id" in registered[0].options, false);
+    assert.equal("label" in registered[0].options, false);
+    assert.deepEqual(registry.injectedSlots, ["plugins.bundle.config"]);
+    assert.deepEqual(registry.watchedNamespaces, [["zhihu-global-search"]]);
     assert.equal(registry.styles.length, 1);
     assert.match(registry.styles[0].textContent, /--dsw-alias-/u);
+    // The page renders flush in the plugin detail page: no card box and no
+    // fixed max width/padding of its own.
+    assert.equal(registry.styles[0].textContent.includes(".zgs-card"), false);
+    assert.equal(/max-width:\s*640px/u.test(registry.styles[0].textContent), false);
+    // Never place two text inputs on one row in the configuration page.
+    assert.equal(/grid-template-columns/u.test(registry.styles[0].textContent), false);
+    assert.match(registry.styles[0].textContent, /\.zgs-config \{ display: flex; flex-direction: column;/u);
+    // Component spacing follows the omni article configuration page: 14px
+    // between components, 5px between a field's label and its input.
+    assert.match(registry.styles[0].textContent, /\.zgs-section \{ display: flex; flex-direction: column; gap: 14px; \}/u);
+    assert.match(registry.styles[0].textContent, /\.zgs-field \{ display: flex; flex-direction: column; gap: 5px; \}/u);
 });
 
-test("the locale service is a service (injected), so the label follows the app language", () => {
-    const { registered } = bootClient(seedRequire(PLATFORM_SEEDS, { react: ReactShim }), { locale: realLocaleService("en") });
-    assert.equal(registered[0].options.label(), "Zhihu global search");
+test("the page waits for the plugin detail page to declare its slot", () => {
+    // `plugins.bundle.config` is declared by the plugin-manager bundle, which
+    // can load after this plugin. Registering straight into an undeclared slot
+    // throws at load, so the client uses `slots.inject` and registers on the
+    // declaration callback.
+    const { registered, registry } = bootClient(seedRequire(PLATFORM_SEEDS), { deferInject: true });
+    assert.equal(registered.length, 0, "must not register before the slot is declared");
+    assert.deepEqual(registry.pendingInject.map((pending) => pending.key), ["plugins.bundle.config"]);
+    registry.pendingInject[0].callback();
+    assert.equal(registered.length, 1);
+    assert.equal(registered[0].options.name, "plugins.bundle.config");
+    assert.equal(registered[0].options.key, "dsh-zhihu-global-search");
 });
 
-test("the label survives a locale service whose snapshot changes between reads", () => {
-    let active = "zh-CN";
-    const locale = strictService({
-        getSnapshot: () => ({ id: active, locales: ["zh-CN", "en"], revision: active === "zh-CN" ? 0 : 1 }),
-        subscribe: (listener) => {
-            listeners.push(listener);
-            return () => {};
-        },
-        register: () => () => {},
-    });
-    const listeners = [];
-    const { registered } = bootClient(seedRequire(PLATFORM_SEEDS, { react: ReactShim }), { locale });
-    assert.equal(registered[0].options.label(), "知乎全网搜索");
-    active = "en";
-    for (const listener of listeners) listener();
-    assert.equal(registered[0].options.label(), "Zhihu global search");
+test("the page waits for its Host settings namespace before registering", () => {
+    const { registered, registry } = bootClient(seedRequire(PLATFORM_SEEDS), { deferServed: true });
+    assert.equal(registered.length, 0, "must not register before the namespace is served");
+    assert.deepEqual(registry.watchedNamespaces, [["zhihu-global-search"]]);
+    registry.pendingServed[0].register(new Set(["zhihu-global-search"]));
+    assert.equal(registered.length, 1);
+    assert.equal(registered[0].options.name, "plugins.bundle.config");
+    assert.equal(registered[0].options.key, "dsh-zhihu-global-search");
+});
+
+test("the page is no longer registered in the global settings list", () => {
+    const { registered } = bootClient(seedRequire(PLATFORM_SEEDS));
+    assert.equal(registered.some((entry) => entry.options.name === "settings.section"), false);
+    assert.equal(stripComments(SOURCE).includes("settings.section"), false);
 });
 
 test("a host without the locale service still mounts the page", () => {
     // `{}` is what an older host without `locale` behaves like: no members.
     const { registered } = bootClient(seedRequire(PLATFORM_SEEDS, { react: ReactShim }), { locale: {} });
     assert.equal(registered.length, 1);
-    assert.equal(registered[0].options.label(), "知乎全网搜索");
+    assert.equal(registered[0].options.name, "plugins.bundle.config");
 });
 
-test("a strict service without getLocale does not break the label", () => {
-    // The regression: calling a member the service does not have throws, and the
-    // shell drops the whole section. The label must never reach for one.
+test("a strict locale service does not break mounting", () => {
+    // Calling a member the service does not have throws; mounting must not
+    // reach for one just to register the page.
     const { registered } = bootClient(seedRequire(PLATFORM_SEEDS, { react: ReactShim }), {
         locale: strictService(realLocaleService("zh-CN")),
     });
-    assert.equal(registered[0].options.label(), "知乎全网搜索");
+    assert.equal(registered.length, 1);
+    assert.equal(registered[0].options.name, "plugins.bundle.config");
 });
 
 test("a bare `require(\"locale\")` fails exactly as the browser would", () => {
@@ -290,7 +369,7 @@ test("the settings page calls the Host's exact fetch route", () => {
     // No client-side RPC surface, which the browser cannot reach anyway.
     assert.equal(stripComments(SOURCE).includes("remote.credentials"), false);
 });
-test("the installed web frontend's seed table matches the constant (drift guard)", () => {
+test("the installed web frontend's module baseline covers every module this client requires (drift guard)", () => {
     const bundle = locateInstalledFrontend();
     if (bundle === null) {
         // Report, never silently pass: this guard only runs where a harness
@@ -300,7 +379,16 @@ test("the installed web frontend's seed table matches the constant (drift guard)
     }
     const seeds = seedsFromFrontendForTest(bundle);
     assert.notEqual(seeds, undefined, `could not read staticModules from ${bundle}; update seedsFromFrontendForTest()`);
-    assert.deepEqual(seeds, [...PLATFORM_SEEDS], `installed frontend ${bundle} serves a different seed table`);
+    // In 0.3/0.4 React and the UI modules are no longer baked into the shell's
+    // static table: the immediately rows (`ui-react`, `ui-slots`, ...) provide
+    // them. The shared baseline is the union of both. Check the union covers
+    // what this client requires rather than demanding an exact seed table.
+    const baseline = new Set([...seeds, ...providedModules().flatMap((entry) => entry.modules)]);
+    for (const name of requiredModules(SOURCE)) {
+        assert.ok(baseline.has(name), `client requires "${name}", which the installed module table does not serve`);
+    }
+    // Every static shell seed must still be a name this test's fake table knows.
+    for (const name of seeds) assert.ok(PLATFORM_SEEDS.includes(name), `unknown static seed "${name}"; update PLATFORM_SEEDS`);
 });
 
 /**
@@ -347,9 +435,43 @@ function seedsFromFrontendForTest(bundle) {
     const factory = /staticModules:\s*([A-Za-z_$][\w$]*)\(\)/u.exec(source.slice(call));
     if (factory === null) return undefined;
     const name = factory[1].replace(/\$/gu, "\\$");
-    const body = new RegExp(`function ${name}\\(\\)\\s*\\{\\s*return\\s*\\{([\\s\\S]*?)\\}\\s*\\}`, "u").exec(source);
+    // 0.3/0.4 factories return `Object.values({ ... })`; older shells returned a
+    // bare object literal. Accept both shapes.
+    const body = new RegExp(
+        `function ${name}\\(\\)\\s*\\{\\s*return\\s*(?:Object\\.values\\()?\\{([\\s\\S]*?)\\}\\s*\\)?\\s*\\}`,
+        "u",
+    ).exec(source);
     if (body === null) return undefined;
     return [...body[1].matchAll(/(?:"([^"]+)"|([A-Za-z_$][\w$]*))(?=\s*:)/gu)]
         .map((match) => match[1] ?? match[2])
         .filter(Boolean);
+}
+
+/**
+ * Module ids the installed immediately-tier rows register under `provides`.
+ *
+ * DSH 0.3+ moved React and friends out of the shell's static seed table into
+ * `ui-react` (and the UI kit rows), so the baseline a client may require is
+ * the union of the static table and these provided ids.
+ * @returns {Array<{ package: string, modules: string[] }>} providers and their ids.
+ */
+function providedModules() {
+    const { homedir } = os;
+    const globalStore = path.join(homedir(), "Library", "pnpm", "global", "5", ".pnpm");
+    if (!existsSync(globalStore)) return [];
+    const found = [];
+    for (const entry of readdirSync(globalStore)) {
+        const match = /^@deepseek-ai\+dsh-client-(ui-react|ui-slots|ui-primitives|ui-dockkit)@/u.exec(entry);
+        if (match === null) continue;
+        const pkg = `@deepseek-ai/dsh-client-${match[1]}`;
+        const client = path.join(globalStore, entry, "node_modules", pkg, "lib", "client.js");
+        if (!existsSync(client)) continue;
+        const source = readFileSync(client, "utf8");
+        const at = source.indexOf("provides:");
+        if (at < 0) continue;
+        const fragment = source.slice(at, at + 1200);
+        const modules = [...fragment.matchAll(/["`]([^"`]+)["`]\s*:\s*require\s*=>/gu)].map((m) => m[1]);
+        if (modules.length > 0) found.push({ package: pkg, modules });
+    }
+    return found;
 }

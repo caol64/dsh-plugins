@@ -8,13 +8,13 @@
  * settings page that writes the Access Secret lives in `./client`.
  *
  * Security contract enforced here:
- *  - configuration carries an environment-variable NAME (`accessSecretEnv`) only
- *    for the read-only fallback; a key that looks like a literal secret is
+ *  - configuration carries no secret literal; a key that looks like one is
  *    rejected at activation;
- *  - the secret lives in `<DSH_HOME>/storages/dsh-zhihu-global-search/` (mode
- *    0700/0600, atomic writes), never in the machine-wide credential document;
- *  - the value is resolved per call, so a secret saved from the settings page
- *    reaches the next search without a restart;
+ *  - the Access Secret lives ONLY in `<DSH_HOME>/storages/dsh-zhihu-global-search/`
+ *    (mode 0700/0600, atomic writes), saved from the configuration page — there
+ *    is no environment-variable fallback and no machine-wide credential document;
+ *  - the value is resolved per call, so a saved secret reaches the next search
+ *    without a restart;
  *  - no failure message, log line, or result carries the secret.
  *
  * The settings page (`./client`) drives three operations — `settings`, `save`,
@@ -23,9 +23,10 @@
  *
  * @module dsh-zhihu-global-search
  */
-import { assertNoLiteralSecret, createSecretResolver, DEFAULT_SECRET_REF, isCredentialRefName } from "./src/credentials.mjs";
-import { createSecretStore, harnessHome, resolveStoreDir } from "./src/secret-store.mjs";
+import { assertNoLiteralSecret, createSecretResolver } from "./src/credentials.mjs";
 import { ArgumentError, normalizeBaseURL } from "./src/endpoint.mjs";
+import { Config, DEFAULTS, resolveCurrentStoreDir } from "./src/config.mjs";
+import { createDynamicSecretStore } from "./src/secret-store.mjs";
 import { SearchFailure, searchGlobal } from "./src/search.mjs";
 import { createSettingsRoute, SETTINGS_ROUTE } from "./src/settings-route.mjs";
 import {
@@ -38,7 +39,9 @@ import {
     stringsFor,
 } from "./src/tool.mjs";
 
-/** Stable Cordis plugin name; also the settings-page id of the client half. */
+export { Config, DEFAULTS } from "./src/config.mjs";
+
+/** Stable Cordis plugin name. The client config page is keyed by the package name (`dsh-zhihu-global-search`). */
 export const name = "zhihu-global-search";
 
 /**
@@ -48,14 +51,6 @@ export const name = "zhihu-global-search";
  * optional and read through {@link optional}.
  */
 export const inject = ["tools"];
-
-/** Defaults for every configuration key; also the documented contract. */
-export const DEFAULTS = Object.freeze({
-    accessSecretEnv: DEFAULT_SECRET_REF,
-    secretStoreDir: "",
-    baseURL: "https://developer.zhihu.com",
-    timeoutMs: 30_000,
-});
 
 /**
  * Read an optional Cordis service.
@@ -84,50 +79,6 @@ function optional(ctx, key) {
 }
 
 /**
- * Resolve a plugin configuration fragment into validated settings.
- * @param {Record<string, unknown>} [raw] - loader-provided config.
- * @returns {{ accessSecretEnv: string, baseURL: string, timeoutMs: number }} complete settings.
- * @throws {Error} on a literal-secret key, an unknown key, a bad reference name, or a bad value.
- */
-export function resolveConfig(raw = {}) {
-    const known = Object.keys(DEFAULTS);
-    assertNoLiteralSecret(raw ?? {}, known);
-    /** @type {Record<string, unknown>} */
-    const config = { ...DEFAULTS };
-    for (const [key, value] of Object.entries(raw ?? {})) {
-        if (value === undefined) continue;
-        const fallback = DEFAULTS[key];
-        if (typeof fallback === "string") {
-            if (typeof value !== "string") throw new Error(`${name}: config "${key}" must be a string`);
-            config[key] = value.trim();
-        } else {
-            if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-                throw new Error(`${name}: config "${key}" must be a positive number`);
-            }
-            config[key] = value;
-        }
-    }
-    if (!isCredentialRefName(config.accessSecretEnv)) {
-        throw new Error(
-            `${name}: config "accessSecretEnv" must be a POSIX identifier such as ${DEFAULT_SECRET_REF} ` +
-                `(got ${JSON.stringify(config.accessSecretEnv)}).`,
-        );
-    }
-    try {
-        config.baseURL = normalizeBaseURL(config.baseURL);
-    } catch (error) {
-        throw new Error(`${name}: config "baseURL": ${error.message}`);
-    }
-    // The store directory: an explicit `secretStoreDir` wins; otherwise the
-    // plugin's own directory under the harness storage root.
-    config.secretStoreDir =
-        resolveStoreDir({ dir: config.secretStoreDir }) ??
-        resolveStoreDir({ storageRoot: `${harnessHome()}/storages` }) ??
-        "";
-    return /** @type {{ accessSecretEnv: string, secretStoreDir: string, baseURL: string, timeoutMs: number }} */ (config);
-}
-
-/**
  * The call view shown while a search runs.
  * @param {import("./src/tool.mjs").Strings} text - text table.
  * @param {unknown} args - tool arguments.
@@ -152,10 +103,10 @@ function callView(text, args) {
  * supported bridge for a static `dsh.client` bundle (see `docs/DEVELOPMENT-LOG.md`
  * §4.10).
  * @param {object} ctx - plugin context.
- * @param {{ store?: object, ref: string }} options - the plugin's own store and the env fallback name.
+ * @param {{ store?: object }} options - the plugin's own store.
  * @returns {void}
  */
-export function mountSettingsRoute(ctx, { store, ref }) {
+export function mountSettingsRoute(ctx, { store }) {
     // A host that exposes no `inject` at all (a minimal test host, an older
     // runtime) simply has no carrier to mount on. Reading it through the guarded
     // accessor keeps a "cannot get without inject" host from failing activation.
@@ -173,7 +124,7 @@ export function mountSettingsRoute(ctx, { store, ref }) {
             requestBody: "buffered",
             // The route runs against this plugin's own store, so it needs no
             // host service beyond a logger.
-            fetch: createSettingsRoute({ ctx: inner, store, ref }),
+            fetch: createSettingsRoute({ ctx: inner, store }),
         });
         if (typeof dispose === "function") optional(ctx, "effect")?.(() => () => {
             void dispose();
@@ -208,20 +159,33 @@ function failureHandler(args, text, maxChars, ctx) {
 /**
  * Mount the `zhihu_global_search` tool.
  * @param {import('@deepseek-ai/cordis').Context} ctx - host context.
- * @param {Record<string, unknown>} [rawConfig] - loader config.
+ * @param {Record<string, unknown>} [config] - resolved Cordis config (volatile references for page fields).
  * @returns {Promise<void>} after registration.
  */
-export async function apply(ctx, rawConfig = {}) {
-    const config = resolveConfig(rawConfig);
+export async function apply(ctx, config = {}) {
+    // Schemastery preserves unknown keys, so the old literal-secret guard still
+    // rejects a secret accidentally written into the configuration file. A
+    // legacy `accessSecretEnv` from earlier versions is ignored: the Access
+    // Secret now comes only from this plugin's own store (saved on the page).
+    const configForValidation = { ...config };
+    const hadLegacySecretEnv = Object.prototype.hasOwnProperty.call(configForValidation, "accessSecretEnv");
+    delete configForValidation.accessSecretEnv;
+    assertNoLiteralSecret(configForValidation, Object.keys(DEFAULTS));
+    if (hadLegacySecretEnv) {
+        optional(ctx, "logger")?.warn?.(
+            "zhihu-global-search: ignoring legacy config key \"accessSecretEnv\"; the Access Secret is now read only from the plugin store.",
+        );
+    }
     const text = stringsFor(optional(ctx, "i18n")?.locale);
     // The plugin's own store. It needs no host service, so the settings page can
     // never be disabled by a composition that omits one (§4.14).
-    const store = config.secretStoreDir === "" ? undefined : createSecretStore({ dir: config.secretStoreDir });
-    const secrets = createSecretResolver({ store, ref: config.accessSecretEnv });
+    const store = createDynamicSecretStore({
+        resolveDir: () => resolveCurrentStoreDir(config.secretStoreDir.get()),
+    });
 
     const { defineTool } = await import("@deepseek-ai/dsh-tools");
 
-    const registered = ctx.tools.register(
+    const buildTool = () =>
         defineTool({
             name: "zhihu_global_search",
             description: text.description,
@@ -233,16 +197,20 @@ export async function apply(ctx, rawConfig = {}) {
             },
             async execute(args, exec) {
                 const maxChars = maxCharsOf(args);
-                return searchGlobal(args, {
-                    config,
-                    ref: config.accessSecretEnv,
-                    resolveSecret: () => secrets.resolve(),
-                    signal: exec?.signal,
-                    maxChars,
-                }).catch(failureHandler(args, text, maxChars, ctx));
+                return (async () => {
+                    const timeoutMs = config.timeoutMs.get();
+                    const baseURL = normalizeBaseURL(String(config.baseURL.get() ?? "").trim());
+                    const secrets = createSecretResolver({ store });
+                    return searchGlobal(args, {
+                        config: { baseURL, timeoutMs },
+                        resolveSecret: () => secrets.resolve(),
+                        signal: exec?.signal,
+                        maxChars,
+                    });
+                })().catch(failureHandler(args, text, maxChars, ctx));
             },
             isConcurrencySafe: () => true,
-            timeoutMs: config.timeoutMs * 2 + 30_000,
+            timeoutMs: config.timeoutMs.get() * 2 + 30_000,
             presentCall(args) {
                 return callView(text, args);
             },
@@ -251,12 +219,26 @@ export async function apply(ctx, rawConfig = {}) {
                 if (!result?.isError) return undefined;
                 return { card: "generic", content: [{ type: "text", text: text.presentResultFailed }] };
             },
-        }),
-    );
+        });
+
+    let disposeTool;
+    const registerTool = () => {
+        disposeTool?.();
+        disposeTool = ctx.tools.register(buildTool());
+    };
+    registerTool();
+
+    const on = optional(ctx, "on");
+    if (typeof on === "function") {
+        on.call(ctx, "loader/volatile-update", (paths) => {
+            const changed = new Set((paths ?? []).map((path) => path?.[0]));
+            if (changed.has("timeoutMs")) registerTool();
+        });
+    }
 
     optional(ctx, "effect")?.(() => () => {
-        if (typeof registered === "function") registered();
+        disposeTool?.();
     });
 
-    mountSettingsRoute(ctx, { store, ref: config.accessSecretEnv });
+    mountSettingsRoute(ctx, { store });
 }

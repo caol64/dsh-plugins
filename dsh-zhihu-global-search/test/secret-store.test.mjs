@@ -12,6 +12,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 const {
+    createDynamicSecretStore,
     createSecretStore,
     harnessHome,
     isOwnerOnly,
@@ -130,4 +131,21 @@ test("the parser accepts only the document shape this plugin writes", () => {
     assert.equal(parseStoreDocument(JSON.stringify({ version: 1, secret: "abc" })), "abc");
     assert.throws(() => parseStoreDocument("[]"), /结构不正确/u);
     assert.throws(() => parseStoreDocument("null"), /结构不正确/u);
+});
+
+test("the dynamic store follows a live secretStoreDir without remounting", async (t) => {
+    const first = await tempStore(t);
+    const second = await tempStore(t);
+    let dir = first.dir;
+    const store = createDynamicSecretStore({ resolveDir: () => dir });
+    await store.write("first-secret");
+    assert.equal(await store.read(), "first-secret");
+    assert.equal(store.directory, first.dir);
+
+    dir = second.dir;
+    assert.equal(store.directory, second.dir);
+    assert.equal(await store.read(), undefined, "the new directory must not see the old file");
+    await store.write("second-secret");
+    assert.equal(await store.read(), "second-secret");
+    assert.equal(await first.store.read(), "first-secret", "the old directory stays intact");
 });

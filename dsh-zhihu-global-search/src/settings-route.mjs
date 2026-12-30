@@ -9,10 +9,10 @@
  *
  * Security rules the route keeps (the reason it exists at all):
  *  - the request names an operation, never a credential reference: the Host
- *    pre-binds `accessSecretEnv`, so a page cannot address another plugin's
+ *    owns the plugin's own store, so a page cannot address another plugin's
  *    credential;
  *  - no operation returns a secret value — only
- *    `{ ref, configured, source, writable, store, failed? }`;
+ *    `{ configured, source, writable, store, location?, failed? }`;
  *  - a failure answers a stable `code` and a message with the submitted value
  *    redacted; nothing from the stack or the provider reaches the page.
  */
@@ -92,7 +92,7 @@ export async function handleSettingsRequest({ operations, onWarn }, request) {
     } catch (error) {
         // The operations already redact the submitted value from their messages.
         onWarn?.(`settings ${parsed.op} failed: ${error?.message ?? String(error)}`);
-        const status = parsed.op === "save" && /没有可用的凭据存储/u.test(String(error?.message)) ? 503 : 500;
+        const status = parsed.op === "save" && /没有可用的.*存储/u.test(String(error?.message)) ? 503 : 500;
         return json({ ok: false, code: "settings-failed", message: error?.message ?? String(error) }, status);
     }
 }
@@ -105,11 +105,11 @@ export async function handleSettingsRequest({ operations, onWarn }, request) {
  * `ctx.credentials` / `credentialsController` and were therefore at the mercy of
  * which rows a composition mounted and when — the source of the "no credential
  * store" reports in §4.13 and §4.14.
- * @param {{ ctx: object, store?: object, ref: string }} options - route context, the plugin's store, and the env fallback name.
+ * @param {{ ctx: object, store?: object }} options - route context and the plugin's store.
  * @returns {(request: Request) => Promise<Response>} the handler.
  */
-export function createSettingsRoute({ ctx, store, ref }) {
-    const operations = createSettingsOperations({ store, ref, logger: optional(ctx, "logger") });
+export function createSettingsRoute({ ctx, store }) {
+    const operations = createSettingsOperations({ store, logger: optional(ctx, "logger") });
     const onWarn = (message) => optional(ctx, "logger")?.warn?.("zhihu-global-search: %s", message);
     return (request) => handleSettingsRequest({ operations, onWarn }, request);
 }

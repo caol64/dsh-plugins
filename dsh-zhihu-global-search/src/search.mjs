@@ -124,7 +124,7 @@ async function attemptOnce(attempt) {
  * same budget the tool's render uses) only to learn whether it was cut, and
  * reports that through `truncated` instead of mutating the value later.
  * @param {Record<string, unknown>} args - tool arguments.
- * @param {{ config: { baseURL: string, timeoutMs: number }, ref?: string,
+ * @param {{ config: { baseURL: string, timeoutMs: number },
  *   resolveSecret: () => Promise<{ value: string, source: string } | undefined>,
  *   signal?: AbortSignal, fetchImpl?: typeof fetch, now?: () => number,
  *   maxChars: number }} context - execution context.
@@ -139,7 +139,7 @@ export async function searchGlobal(args, context) {
     const warnings = [...request.warnings];
 
     const hit = await context.resolveSecret();
-    if (hit === undefined) throw new SearchFailure(failureText("unconfigured", { ref: context.ref }));
+    if (hit === undefined) throw new SearchFailure(failureText("unconfigured"));
     const secrets = [hit.value];
 
     const url = buildUrl(context.config.baseURL, request);
@@ -161,7 +161,7 @@ export async function searchGlobal(args, context) {
             if (decoded.code !== undefined && decoded.code !== 0) {
                 const businessFailure = failureFromResponse(
                     { status: decoded.status, code: decoded.code, message: decoded.message },
-                    { secrets, ref: context.ref },
+                    { secrets },
                 );
                 throw new SearchFailure(businessFailure.text, businessFailure);
             }

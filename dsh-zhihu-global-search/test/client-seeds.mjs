@@ -8,10 +8,12 @@
  * import and — because the entry is `immediately: true` — surfaces as a boot
  * error for every session. `locale`, `host` and `styles` are NOT in the table.
  *
- * The list below is read from the installed `@deepseek-ai/dsh-web-frontend`
- * build (the `staticModules` argument of `window.__ModuleLoader__.create`) and
- * is checked by `test/manifest.test.mjs`: when a release adds a seed, the
- * constant and the installed bundle disagree and the test says so.
+ * The list below is the shared baseline for DSH 0.3/0.4. In 0.3+ the shell's
+ * static table holds only `@deepseek-ai/cordis`, `zod` and
+ * `@deepseek-ai/dsh-client-store`; `ui-react` provides React and friends, and
+ * the UI kit rows answer the rest. `test/client.test.mjs` checks that the union
+ * of the installed static table and the provided ids covers what this client
+ * requires, so a release that drops or renames a module fails the guard.
  *
  * @module dsh-zhihu-global-search/test/client-seeds
  */

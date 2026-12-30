@@ -17,14 +17,17 @@
 
 | 文件 | 唯一职责 |
 |---|---|
-| `index.mjs` | Host 入口：配置校验、每次调用实时解析密钥、注册工具、挂载设置 RPC |
-| `client.js` | Client 半：设置页组件 + locale 字典 + 样式 |
+| `index.mjs` | Host 入口：live Config、每次调用实时解析密钥、注册工具、挂载密钥设置路由 |
+| `client.js` | Client 半：native Config 表单 + 密钥设置 + locale 字典 + 样式 |
+| `src/config.mjs` | 配置契约：Schemastery `Config`（四个 `.volatile()` 字段）与默认存储目录 |
+| `src/secret-store.mjs` | 插件自有密钥存储与动态目录句柄 |
 | `src/endpoint.mjs` | 把模型参数变成合法的上游请求（**请求侧全部线缆命名集中于此**） |
 | `src/respond.mjs` | 把上游响应变成不丢数据的条目列表（**响应侧全部命名集中于此**） |
 | `src/errors.mjs` | 失败分类、可行动文案、可重试判定、脱敏 |
 | `src/result.mjs` | 输出值组装、Markdown 渲染、引用来源投影 |
 | `src/credentials.mjs` | 引用名校验、拒绝字面量键、credentials → 环境变量回退 |
 | `src/settings.mjs` | 设置页的 Host 操作，保证返回值永不含密钥 |
+| `src/settings-route.mjs` | 唯一的 exact Fetch 路由（密钥 settings/save/clear） |
 | `src/search.mjs` | 一次搜索的编排：重试预算、超时、取消 |
 | `src/tool.mjs` | 模型可见的契约：描述、参数、输出 schema、展示投影 |
 
@@ -78,10 +81,15 @@ DSH 的凭据域有两个半边：`ctx.credentials`（Host 服务）与 `ctx.cre
 
 ### 3.5 设置页落在 `settings.section`，而不是插件管理页
 
+**（已被 4.16 取代：配置页现注册在 `plugins.bundle.config`，只出现在插件详情页。）**
+
 `settings.section` 是宿主公开声明的设置页列表（`id`/`order`/`label`），注册一个新 id 就
 会出现在侧栏设置里；插件管理页的 `plugins.item` 需要复刻它自己的配置表单模型（form 对象、
 `plugins.row.config` 的 `entryKey`），耦合面大得多。需求只要求"插件配置页有 API Key 表单"，
 `settings.section` 就是最弱且足够强的机制。
+
+当时的判断忽略了 `plugins.bundle.config`：它是按包名作 key 的 keyed slot，宿主自己渲染标题、
+图标、面包屑与页签，插件只需注册表单组件，不需要复刻表单模型。
 
 ### 3.6 RPC 桥按形状发现，不作为必需服务
 
@@ -540,6 +548,98 @@ it fails`、具体理由与 `filter`，以及"不用于读取单个已知 URL"�
 - **测试不得触碰用户的真实环境**。默认路径指向真实 home 时，测试的成败会随用户数据变化——这类测试既是
   假阳性来源，也可能真的花钱（本插件按次计费）。
 
+### 4.16 配置页从全局设置移到插件详情页（`plugins.bundle.config`）
+
+**需求**：配置页跟 `dsh-context` 一样，出现在插件自己的详情页，不再出现在全局「设置」列表里。
+
+**契约（从已安装的 `@deepseek-ai/dsh-client-ui-plugin-manager@0.4.0-rc.1` 源码与
+`docs/subsystems/slots.md` 读到）**：
+
+- `plugins.bundle.config` 是 **keyed slot**，`key` 是 **bundle 的 npm 包名**；
+- 插件详情页的「设置」页签渲染它：`renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey: pkg.name })`；
+- 每个条目自动获得宿主画好的标题、图标、面包屑；条目自己负责保存；
+- `settings.section` 条目仍会出现在全局「设置」；如果保留它，需求“而不是在全局设置页”就不成立，所以**删除了该注册**；
+- `plugins.bundle.config` 由插件管理页声明，本插件可能在它之前加载：用
+  **`ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register(...))`** 等声明（与 `dsh-context` 相同），
+  不要直接 `register`（注册到未声明 slot 会在加载期抛错）；
+- 与 `dsh-context` 的差异：它还要 `configForms.whileServed([ns], …)`，因为它的表单由 Host 的 settings
+  namespace 驱动。本插件使用自己的文件存储与 Fetch 路由，没有 settings namespace，**不需要** configForms 门禁。
+
+**改动**：`client.js` 的 `apply()` 改为注册 `plugins.bundle.config`（`key: "dsh-zhihu-global-search"`），
+删除 `settings.section`（id/order/label）注册；组件和 Fetch 路由不变。
+
+**顺带升级 DSH 兼容声明**：当前运行时是 0.4.0-rc.1，插件的 `engines.dsh` 还只允许 0.2.x，
+`dev.sh check` 报 `incompatible with dsh 0.4.0-rc.1` 并静默跳过。现与 `omni` / `github-app` 对齐：
+`engines.dsh = "^0.3.0-rc.2 || ^0.4.0-rc.1"`，peerDependencies 同步 0.3/0.4 范围，
+devDependencies 升级到 `@deepseek-ai/dsh-tools@0.4.0-rc.1` / `dsh-agent@0.4.0-rc.1` / `cordis@~4.3.0`。
+
+**种子表守卫修正**：0.3/0.4 的 Web 前端把 React 等移出静态种子表，改由 `immediately` 行
+（`ui-react` 的 `provides`）提供。旧测试按 0.2 的“11 个静态种子”逐字比较，在 0.4 下必然失败。
+守卫改为：静态种子 ∪ `ui-react` 等行的 `provides` 必须覆盖本 Client 实际 `require` 的模块；
+并兼容 `Object.values({...})` 形式的种子工厂。
+
+**测试**：`test/client.test.mjs` 断言注册的是 `plugins.bundle.config` / `key: dsh-zhihu-global-search`，
+且不再出现 `settings.section`；假 `slots.inject` 按真实语义（声明后调用回调）执行；真实 React 渲染测试不变。
+
+**验证**：`pnpm test` 全绿；`pnpm run check`（DSH 0.4.0-rc.1 隔离 headless）工具注册通过；
+隔离 web 进程下发的 `client.js` 含 `plugins.bundle.config` 注册，`settings.section` 只在注释里。
+
+**未验证**：浏览器里插件详情页的最终视觉呈现——本环境无法启动浏览器自动化（bsk 沙箱写不了 home），
+需要用户在重启宿主后确认。
+
+### 4.17 可选配置移到配置页，并修正页面行距（旧实现，见 4.18）
+
+**需求**：`cordis.patch.yml` 里可覆盖的可选配置要在配置页编辑；配置页每一行间距偏大。
+
+**做法（沿用 omni 的 configEditor 模式）**：
+
+- 新增 `src/config.mjs`：`ROW_ID = "zhihu-global-search"`、`DEFAULTS`（`accessSecretEnv` / `secretStoreDir` / `baseURL` / `timeoutMs`）与 `resolveConfig`；`index.mjs` 复用并重导出，避免 Host 与路由各写一份默认值。
+- 新增 `src/config-route.mjs`：`/api/dsh-zhihu-global-search/config`，`op` 只有 `settings` / `save`；通过可选 `configEditor`（`ctx.get` 守卫）定位 row、校验合并后的完整配置并 `edit()` 持久化/重载插件；缺失时返回 `writable:false, reason:"no-config-editor"`，保存返回 503/409 而不是静默丢弃。
+- 密钥路由 `/settings` 保持不变（`settings`/`save`/`clear`），配置路由永远不接触 Access Secret。
+- 页面新增「可选配置」区（四字段：环境变量回退名、插件存储目录、API Base URL、请求超时），保存按钮独立于 Access Secret 的保存/移除；显示保存位置与不可写原因。
+- 间距：先去掉默认 `<p>` 上下 margin（`.zgs-hint` / `.zgs-status` 的 `margin: 0`，这是一度"每一行间距很大"的主因）；最终以墨探（omni）配置页为标准：组件之间 `gap: 14px`、字段 label 与输入框 `gap: 5px`、按钮行 `gap: 8px`。可选配置字段为单列纵向排列（每行一个输入框），不设 max-width。github-app 页面同步使用 14/5。
+
+**验证**：
+
+- `test/config-route.test.mjs`：路径/ops、解析、settings 视图、保存合并+持久化、无 configEditor（503）、缺 row（409）、非法值（400）、edit 失败（apply-failed）、bad-request 映射。
+- `test/plugin.test.mjs`：apply 挂载 settings 与 config 两条 exact route；config 路由在无 configEditor 的隔离上下文返回 `writable:false`。
+- `test/client-render.test.mjs`：真实 React SSR 断言四个配置字段与「可选配置 / 保存配置」文案存在。
+- 隔离 web 宿主实测：`POST …/config {op:"settings"}` 返回 `writable:true` 与 profile 路径；`save timeoutMs=15000` 后 profile `cordis.patch.yml` 更新并重载，后续 settings 仍成功；密钥 `/settings` 保存/读取在重载后仍正常。
+- `pnpm test` 145/145。
+
+### 4.18 可选配置迁到 native `configForms`（2026-12-30 后续，取代 4.17 的配置路由）
+
+**为什么不再用自定义配置路由**：DSH 官方设置页与社区 `dsh-context` 都把“Cordis Config → 表单”交给 Host 的 `configForms` / `configEditor`；自己维护一条 `/config` 路由会重复解析、校验、版本围栏和刷新状态，也容易与 Host 的表单状态分叉。
+
+**最终实现**：
+
+- `src/config.mjs` 导出 Schemastery `Config`，`accessSecretEnv` / `secretStoreDir` / `baseURL` / `timeoutMs` 全部 `.volatile()`；`resolveConfig` 和 `src/config-route.mjs` 已删除。
+- `client.js` 的 `inject` 是 `["slots", "locale", "configForms"]`；`configForms.get("zhihu-global-search")` 取得 live form，页面只提交改动字段（`mutate(ops, revision)`），由 ConfigEditor 写 profile patch，**不再重载插件**。
+- Host 运行时每次调用读 `.get()`：`baseURL` / `timeoutMs` / `accessSecretEnv` 直接生效；`secretStoreDir` 经 `createDynamicSecretStore()` 按当前值选择目录，不移动旧密钥；`timeoutMs` 变化时重注册工具的固定 timeout。
+- 密钥设置仍是 `/api/dsh-zhihu-global-search/settings`（`settings` / `save` / `clear`）；`accessSecretEnv` 变化后 Client 会重新读取密钥视图。
+- `client.js` 顶部保留仅 require `"react"` 的契约，密钥值永不进入页面状态或响应。
+
+**验证**：`pnpm test` 137/137；`pnpm run check` 在 DSH 0.4.0-rc.1 隔离 headless 通过；隔离 Web 宿主实际打开配置页，修改 `accessSecretEnv` 与 `timeoutMs` 并保存，profile patch 只写入这两个键，页面密钥视图立即改用新环境变量名。
+
+### 4.19 取消环境变量回退，Access Secret 只来自配置页；单一「保存」按钮
+
+**需求**：
+- 取消 `ZHIHU_ACCESS_SECRET` 变量，Access Secret 统一使用配置页面保存的值；
+- 取消 Access Secret 输入框旁的保存 / 移除按钮，取消「重新载入」按钮；
+- Access Secret 已保存时占位符显示「已保存，留空则不变」；
+- 最下方按钮改为「保存」，同时保存可选配置与 Access Secret（留空则保持原值）。
+
+**实现**：
+
+- `src/config.mjs` 删除 `accessSecretEnv`：`DEFAULTS` / `Config` 只剩 `secretStoreDir`、`baseURL`、`timeoutMs` 三个 volatile 字段。
+- `src/credentials.mjs` 删除 `DEFAULT_SECRET_REF` / `isCredentialRefName` / `fromEnvironment`；`createSecretResolver({ store })` 只读插件 store。`src/search.mjs`、`src/errors.mjs` 删除 `ref` 参数，未配置文案不再提环境变量。
+- `src/settings.mjs` / `src/settings-route.mjs`：设置视图只返回 `{ configured, source?, writable, store, location?, failed? }`（无 `ref`）；操作不再接收 `ref` / `env`；`save`/`clear` 在没有 store 时明确报「没有可用的插件存储」。
+- `index.mjs`：`Config` 去掉 `accessSecretEnv` 后，旧 profile 里可能残留的 `accessSecretEnv` 在激活时被**忽略并告警**（不当作未知 secret 键处理、不让插件激活失败）；工具只从插件 store 解析密钥。
+- `client.js`：密码框只保留输入框；已保存时占位符为「已保存，留空则不变」；页面只有一个底部「保存」按钮。点击时先保存改动的 configForms 字段（`mutate(ops, revision)`），再在密码框非空时调用 `/settings {op:"save"}`；空白不改密钥；没有「移除」「重新载入」按钮，也没有环境变量字段。成功/失败提示合并为一个 `notice`；密码框为空且无配置改动时按钮禁用。
+- 旧 `ZHIHU_ACCESS_SECRET` 不再被读取；`secretStoreDir` 变化仍通过动态 store 生效（不会移动旧密钥）。
+
+**验证**：`pnpm test` 135/135；`credentials`/`settings`/`settings-route`/`plugin`/`client-render` 测试已覆盖无环境变量回退、旧 key 被忽略、占位符、无移除/重新载入按钮；`pnpm run check` 隔离 headless 通过。
+
 ## 5. 验证方法（可直接复用）
 
 1. `pnpm test`：135 个离线用例（含真实 React 渲染与真实文件系统用例），`fetch`/`AbortSignal.timeout` 全用替身，client 半在只含平台种子的模块表里真实执行。
@@ -549,7 +649,7 @@ it fails`、具体理由与 `filter`，以及"不用于读取单个已知 URL"�
 4. 故障注入：`TOOL` 改名 → 必须失败；`inject` 加 `credentials` → 必须失败（两处都已实测并还原）。
 5. `pnpm run clean` 清理。
 
-**未覆盖**：设置页的浏览器渲染、真实知乎接口调用（没有密钥）。这两项由用户在重启宿主后确认。
+**浏览器验证**：配置表单已在隔离 Web 宿主实际渲染并保存；真实知乎接口调用仍没有密钥，需要用户提供后确认。
 
 ## 6. 已知限制
 

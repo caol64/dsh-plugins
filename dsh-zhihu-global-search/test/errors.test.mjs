@@ -68,10 +68,10 @@ test("messages are actionable and never contain the secret", () => {
     assert.equal(redact(`a${SECRET}b`, [SECRET]), "a***b");
 });
 
-test("the unconfigured message names the settings page and the environment variable", () => {
-    const text = failureText("unconfigured", { ref: "ZHIHU_TEAM_SECRET" });
-    assert.match(text, /设置 → 知乎全网搜索/u);
-    assert.match(text, /ZHIHU_TEAM_SECRET/u);
+test("the unconfigured message names the plugin config page and no environment variable", () => {
+    const text = failureText("unconfigured");
+    assert.match(text, /插件 → 知乎全网搜索 → 设置/u);
+    assert.doesNotMatch(text, /环境变量|ZHIHU_ACCESS_SECRET/u);
     assert.match(text, /developer\.zhihu\.com/u);
 });
 

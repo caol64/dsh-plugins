@@ -13,7 +13,8 @@ registerHooks({
     },
 });
 
-const { apply, DEFAULTS, inject, mountSettingsRoute, name, resolveConfig } = await import("../index.mjs");
+const { apply, Config, DEFAULTS, inject, mountSettingsRoute, name } = await import("../index.mjs");
+const { resolveCurrentStoreDir } = await import("../src/config.mjs");
 const { SETTINGS_ROUTE } = await import("../src/settings-route.mjs");
 
 /**
@@ -23,12 +24,29 @@ const { SETTINGS_ROUTE } = await import("../src/settings-route.mjs");
  */
 function fakeContext(options = {}) {
     const injected = new Set(options.inject ?? ["tools"]);
+    const listeners = new Map();
     const services = {
-        tools: { register: (definition) => record.tools.push(definition) },
+        tools: {
+            register: (definition) => {
+                record.tools.push(definition);
+                return () => {
+                    record.disposals += 1;
+                };
+            },
+        },
         i18n: { locale: "zh-CN" },
         ...options.services,
     };
-    const record = { tools: [], registered: [], warnings: [], infos: [], effects: [], injectedDeps: [], pendingDeps: [] };
+    const record = {
+        tools: [],
+        registered: [],
+        warnings: [],
+        infos: [],
+        effects: [],
+        disposals: 0,
+        injectedDeps: [],
+        pendingDeps: [],
+    };
     const base = {
         logger: {
             info: (...args) => record.infos.push(args.join(" ")),
@@ -38,6 +56,17 @@ function fakeContext(options = {}) {
             const dispose = fn();
             record.effects.push(dispose);
             return () => (typeof dispose === "function" ? dispose() : undefined);
+        },
+        on: (event, listener) => {
+            const current = listeners.get(event) ?? [];
+            current.push(listener);
+            listeners.set(event, current);
+            return () => {
+                listeners.set(
+                    event,
+                    (listeners.get(event) ?? []).filter((item) => item !== listener),
+                );
+            };
         },
         /**
          * Cordis `ctx.inject(deps, cb)`: waits for every dep, then runs the
@@ -52,6 +81,9 @@ function fakeContext(options = {}) {
             }
             return callback(makeContext({ ...base, ...Object.fromEntries(deps.map((key) => [key, services[key]])) }, new Set([...injected, ...deps])));
         },
+    };
+    record.emit = (event, ...args) => {
+        for (const listener of listeners.get(event) ?? []) listener(...args);
     };
     return { ctx: makeContext(base, injected), record };
 
@@ -81,35 +113,48 @@ test("inject lists only the required service", () => {
     assert.deepEqual(inject, ["tools"]);
 });
 
-test("resolveConfig applies defaults and validates every value", () => {
-    // `secretStoreDir` defaults to this plugin's own directory under the harness
-    // storage root: `<DSH_HOME>/storages/dsh-zhihu-global-search`.
-    const defaults = resolveConfig();
-    assert.equal(defaults.accessSecretEnv, "ZHIHU_ACCESS_SECRET");
-    assert.equal(defaults.baseURL, "https://developer.zhihu.com");
-    assert.equal(defaults.timeoutMs, 30_000);
-    assert.match(defaults.secretStoreDir, /storages[\\/]dsh-zhihu-global-search$/u);
-    assert.deepEqual(Object.keys(defaults).sort(), ["accessSecretEnv", "baseURL", "secretStoreDir", "timeoutMs"]);
-    assert.equal(resolveConfig({ accessSecretEnv: " ZHIHU_TEAM " }).accessSecretEnv, "ZHIHU_TEAM");
-    assert.equal(resolveConfig({ baseURL: "https://gw.example.com/" }).baseURL, "https://gw.example.com");
-    assert.equal(resolveConfig({ timeoutMs: 5_000 }).timeoutMs, 5_000);
-
-    assert.throws(() => resolveConfig({ nope: 1 }), /unknown config key "nope"/u);
-    assert.throws(() => resolveConfig({ accessSecretEnv: "has-dash" }), /must be a POSIX identifier/u);
-    assert.throws(() => resolveConfig({ baseURL: "ftp://x" }), /只支持 http\/https/u);
-    assert.throws(() => resolveConfig({ timeoutMs: 0 }), /positive number/u);
-    assert.throws(() => resolveConfig({ timeoutMs: "10" }), /positive number/u);
+test("Config exposes live fields with defaults and validates values", () => {
+    const config = Config({});
+    assert.equal(config.secretStoreDir.get(), "");
+    assert.equal(config.baseURL.get(), "https://developer.zhihu.com");
+    assert.equal(config.timeoutMs.get(), 30_000);
+    for (const field of ["secretStoreDir", "baseURL", "timeoutMs"]) {
+        assert.equal(Config.dict[field].meta.volatile, true, `${field} must be a live settings field`);
+    }
+    assert.match(resolveCurrentStoreDir(config.secretStoreDir.get()), /storages[\\/]dsh-zhihu-global-search$/u);
+    assert.equal(
+        resolveCurrentStoreDir(" /tmp/zhihu-store "),
+        "/tmp/zhihu-store",
+        "an explicit store directory wins and is trimmed",
+    );
+    assert.throws(() => Config({ baseURL: "ftp://x" }), /expect string to match regexp/u);
+    assert.throws(() => Config({ timeoutMs: 0 }), /expected number >= 1/u);
+    assert.throws(() => Config({ timeoutMs: "10" }), /expected number/u);
 });
 
-test("a literal secret in configuration is refused at activation, never stored", () => {
+test("a literal secret in configuration is refused at activation, never stored", async () => {
     for (const key of ["accessSecret", "apiKey", "token"]) {
-        assert.throws(() => resolveConfig({ [key]: "abc" }), /secrets never go in configuration/u, key);
+        await assert.rejects(
+            apply(fakeContext().ctx, Config({ [key]: "abc" })),
+            /secrets never go in configuration/u,
+            key,
+        );
     }
+});
+
+test("a legacy accessSecretEnv config is ignored instead of failing activation", async () => {
+    const { ctx, record } = fakeContext();
+    await assert.doesNotReject(() => apply(ctx, Config({ accessSecretEnv: "ZHIHU_TEAM_SECRET" })));
+    assert.equal(record.tools.length, 1);
+    assert.ok(
+        record.warnings.some((line) => /ignoring legacy config key "accessSecretEnv"/u.test(line)),
+        "the ignored legacy key must be reported",
+    );
 });
 
 test("apply registers exactly one tool and nothing else", async () => {
     const { ctx, record } = fakeContext();
-    await apply(ctx, {});
+    await apply(ctx, Config({}));
 
     assert.equal(record.tools.length, 1);
     const tool = record.tools[0];
@@ -135,7 +180,7 @@ test("apply survives a context that lacks every optional service", async () => {
             },
         },
     );
-    await assert.doesNotReject(apply(ctx, {}));
+    await assert.doesNotReject(apply(ctx, Config({})));
 });
 
 test("execution without a secret reports the settings page and never calls the network", async () => {
@@ -147,7 +192,7 @@ test("execution without a secret reports the settings page and never calls the n
     const path = await import("node:path");
     const emptyDir = await mkdtemp(path.join(tmpdir(), "zgs-empty-"));
     const { ctx, record } = fakeContext();
-    await apply(ctx, { secretStoreDir: emptyDir });
+    await apply(ctx, Config({ secretStoreDir: emptyDir }));
     const tool = record.tools[0];
     const originalFetch = globalThis.fetch;
     let called = false;
@@ -177,7 +222,7 @@ test("a secret saved into this plugin's own store reaches the request", async ()
     const store = createSecretStore({ dir });
     await store.write("s3cret");
     const { ctx, record } = fakeContext({ inject: ["tools"] });
-    await apply(ctx, { secretStoreDir: dir });
+    await apply(ctx, Config({ secretStoreDir: dir }));
     const tool = record.tools[0];
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (url, init) => {
@@ -201,7 +246,7 @@ test("a secret saved into this plugin's own store reaches the request", async ()
 
 test("presentCall and presentResult never throw and never leak a payload", async () => {
     const { ctx, record } = fakeContext();
-    await apply(ctx, {});
+    await apply(ctx, Config({}));
     const tool = record.tools[0];
     assert.deepEqual(tool.presentCall({ query: "知乎 搜索" }), {
         card: "generic",
@@ -216,17 +261,31 @@ test("presentCall and presentResult never throw and never leak a payload", async
     assert.equal(JSON.stringify(failed).includes("s3cret"), false);
 });
 
+test("a volatile timeout change re-registers the tool with the new deadline", async () => {
+    const config = Config({});
+    const { ctx, record } = fakeContext();
+    await apply(ctx, config);
+    assert.equal(record.tools.length, 1);
+    assert.equal(record.tools[0].timeoutMs, 30_000 * 2 + 30_000);
+
+    config.timeoutMs[Symbol.for("cosmokit.volatile.write")](5_000);
+    record.emit("loader/volatile-update", [["timeoutMs"]]);
+    assert.equal(record.tools.length, 2);
+    assert.equal(record.disposals, 1);
+    assert.equal(record.tools[1].timeoutMs, 5_000 * 2 + 30_000);
+});
+
 test("unloading the plugin disposes the tool registration", async () => {
     let disposed = false;
     const { ctx, record } = fakeContext({
         services: { tools: { register: () => () => (disposed = true) } },
     });
-    await apply(ctx, {});
+    await apply(ctx, Config({}));
     assert.equal(disposed, false);
     for (const cleanup of record.effects) if (typeof cleanup === "function") cleanup();
     assert.equal(disposed, true);
     assert.equal(name, "zhihu-global-search");
-    assert.equal(DEFAULTS.accessSecretEnv, "ZHIHU_ACCESS_SECRET");
+    assert.equal(DEFAULTS.secretStoreDir, "");
 });
 
 test("the settings route is mounted on the connection carrier and writes the plugin store", async () => {
@@ -252,15 +311,17 @@ test("the settings route is mounted on the connection carrier and writes the plu
             },
         },
     });
-    await apply(ctx, { secretStoreDir: dir });
+    await apply(ctx, Config({ secretStoreDir: dir }));
 
     // `connection` is requested through ctx.inject, never listed in `inject`.
+    // Only the secret route remains: optional configuration uses configForms.
     assert.deepEqual(record.injectedDeps, [["connection"]]);
     assert.equal(inject.includes("connection"), false);
-    assert.equal(routes.length, 1);
-    assert.equal(routes[0].path, SETTINGS_ROUTE);
-    assert.deepEqual(routes[0].methods, ["POST"]);
-    assert.equal(routes[0].requestBody, "buffered");
+    assert.deepEqual(routes.map((route) => route.path), [SETTINGS_ROUTE]);
+    for (const route of routes) {
+        assert.deepEqual(route.methods, ["POST"]);
+        assert.equal(route.requestBody, "buffered");
+    }
 
     const response = await routes[0].fetch(new Request("http://127.0.0.1/api/dsh-zhihu-global-search/settings", {
         method: "POST",
@@ -272,12 +333,13 @@ test("the settings route is mounted on the connection carrier and writes the plu
     assert.equal(view.store, "plugin");
     // The value reached this plugin's own store, and nowhere else.
     assert.equal(await store.read(), "value-1");
+
     await rm(dir, { recursive: true, force: true });
 });
 
 test("a host without a connection carrier keeps the tool working", async () => {
     const { ctx, record } = fakeContext();
-    await apply(ctx, {});
+    await apply(ctx, Config({}));
     assert.equal(record.tools.length, 1);
     assert.deepEqual(record.injectedDeps, [["connection"]]);
     assert.equal(record.warnings.length, 0);
@@ -290,8 +352,9 @@ test("mountSettingsRoute mounts one route per carrier and needs no credential se
             connection: { fetch: { register: (route) => (routes.push(route), async () => {}) } },
         },
     });
-    mountSettingsRoute(ctx, { store: undefined, ref: "ZHIHU_TEAM_SECRET" });
+    mountSettingsRoute(ctx, { store: undefined });
     assert.equal(routes.length, 1);
+    assert.equal(routes[0].path, SETTINGS_ROUTE);
     // A host with no carrier simply has no route; activation must not fail.
-    assert.doesNotThrow(() => mountSettingsRoute(fakeContext().ctx, { store: undefined, ref: "ZHIHU_TEAM_SECRET" }));
+    assert.doesNotThrow(() => mountSettingsRoute(fakeContext().ctx, { store: undefined }));
 });

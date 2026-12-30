@@ -95,20 +95,19 @@ export function bodySnippet(body, secrets = []) {
  * Actionable text for each failure kind.
  * @param {FailureKind} kind - failure kind.
  * @param {{ code?: number, status?: number, message?: string, snippet?: string,
- *   timeoutMs?: number, ref?: string, baseURL?: string }} context - failure context.
+ *   timeoutMs?: number, baseURL?: string }} context - failure context.
  * @returns {string} message for the model (and, via the tool result, the user).
  */
 export function failureText(kind, context = {}) {
     const detail = context.message ? ` 上游消息：${context.message}` : "";
     const code = context.code !== undefined ? `（Code ${context.code}）` : "";
     const status = context.status !== undefined ? `（HTTP ${context.status}）` : "";
-    const ref = context.ref ?? "ZHIHU_ACCESS_SECRET";
     const quote = context.snippet ? ` 响应片段：${context.snippet}` : "";
     switch (kind) {
         case "unconfigured":
-            return `尚未配置知乎 Access Secret：请在 设置 → 知乎全网搜索 中填写并保存，或设置环境变量 ${ref} 后重试。Access Secret 可在 https://developer.zhihu.com 申请。`;
+            return `尚未配置知乎 Access Secret：请在 插件 → 知乎全网搜索 → 设置 中填写并保存。Access Secret 可在 https://developer.zhihu.com 申请。`;
         case "auth":
-            return `知乎鉴权失败${code}${status}：Access Secret 无效、已过期或没有全网搜索权限。请在 设置 → 知乎全网搜索 中重新填写，或在 https://developer.zhihu.com 确认该密钥的权限。${detail}`;
+            return `知乎鉴权失败${code}${status}：Access Secret 无效、已过期或没有全网搜索权限。请在 插件 → 知乎全网搜索 → 设置 中重新填写，或在 https://developer.zhihu.com 确认该密钥的权限。${detail}`;
         case "quota":
             return `知乎额度不足或被限频${code}${status}：全网搜索按次计费，当日免费额度可能已用尽。请稍后再试或在知乎开放平台查看额度；不要立即重复调用。${detail}`;
         case "risk":
@@ -132,7 +131,7 @@ export function failureText(kind, context = {}) {
 /**
  * Classify an HTTP response wrapper (already-parsed JSON envelope or raw body).
  * @param {{ status: number, code?: number, message?: string, snippet?: string }} response - response summary.
- * @param {{ ref?: string, secrets?: string[] }} [options] - redaction context.
+ * @param {{ secrets?: string[] }} [options] - redaction context.
  * @returns {Failure} classified failure.
  */
 export function failureFromResponse(response, options = {}) {
@@ -145,7 +144,7 @@ export function failureFromResponse(response, options = {}) {
         code: response.code,
         status: response.status,
         retryable: shouldRetry({ kind }),
-        text: failureText(kind, { code: response.code, status: response.status, message, snippet, ref: options.ref }),
+        text: failureText(kind, { code: response.code, status: response.status, message, snippet }),
     };
 }
 

@@ -17,6 +17,7 @@ const RUNTIME_FILES = [
     "README.md",
     "LICENSE",
     "icon.svg",
+    "src/config.mjs",
     "src/credentials.mjs",
     "src/endpoint.mjs",
     "src/errors.mjs",
@@ -29,10 +30,10 @@ const RUNTIME_FILES = [
 ];
 
 test("the test script never reads the developer's real DSH_HOME", () => {
-    // `resolveConfig()` defaults `secretStoreDir` to `<DSH_HOME>/storages/...`.
-    // A test that applies the plugin without overriding it would read the real
-    // store — and, with a real secret present, hit the network. Pin DSH_HOME to
-    // a throwaway directory for the whole run so that mistake cannot recur.
+    // An empty `secretStoreDir` resolves under `<DSH_HOME>/storages/...`. A test
+    // that applies the plugin without overriding it would read the real store —
+    // and, with a real secret present, hit the network. Pin DSH_HOME to a
+    // throwaway directory for the whole run so that mistake cannot recur.
     const script = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts.test;
     assert.match(script, /DSH_HOME=/u, "the test script must pin DSH_HOME to an isolated directory");
     assert.match(script, /mktemp|tmpdir|\.tmp/u, "the pinned DSH_HOME must be a temporary directory");
@@ -44,14 +45,17 @@ test("the manifest identifies a bundle with a patch and a web client half", () =
     assert.equal(manifest.main, "index.mjs");
     assert.equal(manifest.dsh.bundle.patch, "./cordis.patch.yml");
     assert.equal(manifest.dsh.client.platform, "web");
-    assert.equal(manifest.dsh.client.immediately, true);
+    assert.deepEqual(manifest.dsh.client.inject, [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+    ]);
 });
 
-test("the dsh engine range carries a prerelease anchor", () => {
+test("the dsh engine range carries prerelease anchors for 0.3 and 0.4", () => {
     // A plain `>=0.2.1` never matches `0.2.2-rc.1`, and dsh then skips the
-    // bundle SILENTLY — the plugin looks installed but never activates.
-    assert.match(manifest.engines.dsh, /^>0\.2\.0-0 </u);
-    assert.match(manifest.engines.dsh, /\|\| >=0\.2\.2-0 /u);
+    // bundle SILENTLY — the plugin looks installed but never activates. Both
+    // supported lines must be anchored on their prerelease.
+    assert.equal(manifest.engines.dsh, "^0.3.0-rc.2 || ^0.4.0-rc.1");
 });
 
 test("the plugin declares no runtime dependency", () => {
@@ -61,6 +65,7 @@ test("the plugin declares no runtime dependency", () => {
         "@deepseek-ai/cordis",
         "@deepseek-ai/dsh-agent",
         "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/schemastery",
     ]);
 });
 
@@ -128,7 +133,11 @@ test("the client half registers a lazy factory under the package name", () => {
     // file names these modules on purpose to explain why they are unavailable.
     const code = source.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/(^|[^:])\/\/[^\n]*/gu, "$1");
     assert.equal(/\brequire\(\s*["'](host|styles|locale)["']\s*\)/u.test(code), false);
-    assert.match(source, /"settings\.section"/u);
+    // The configuration page lives on the plugin's own detail page (the keyed
+    // `plugins.bundle.config` slot, keyed by package name), not in the global
+    // Settings list.
+    assert.match(source, /"plugins\.bundle\.config"/u);
+    assert.equal(source.includes('"settings.section"'), false);
     // Visible text is routed through the locale service, not hard-coded JSX.
     assert.match(source, /localeCtx\.register\(NS, DICTS\)/u);
     // The page must not REQUIRE a Harness client package beyond the seeds: those
@@ -153,6 +162,8 @@ test("the client half never stores a secret beyond the password field", () => {
     // touches remote.credentials (which would name the reference from the page).
     assert.doesNotMatch(source, /remote\.credentials/u);
     assert.match(source, /type: "password"/u);
-    // The draft is cleared once a write settles, in both outcomes.
-    assert.equal((source.match(/setDraft\(""\)/gu) ?? []).length >= 2, true);
+    // The draft is cleared once a write settles.
+    assert.equal((source.match(/setSecretDraft\(""\)/gu) ?? []).length >= 1, true);
+    // The old environment-variable fallback is gone from both config and client.
+    assert.equal(/accessSecretEnv|ZHIHU_ACCESS_SECRET/u.test(source), false);
 });

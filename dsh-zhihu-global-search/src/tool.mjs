@@ -96,10 +96,9 @@ export const OUTPUT_SCHEMA = {
 /** @type {Strings} */
 const ZH = Object.freeze({
     description: [
-        "Search the whole web through the Zhihu Open Platform global search API, returning a ranked list with titles,",
-        "links, authors, timestamps and snippets, covering Zhihu answers, Zhihu articles, news and other sites.",
-        "It returns the underlying sources with links and dates, not just a",
-        "summary and a URL list, and it supports host and time filtering via `filter`.",
+        "Search the Zhihu Open Platform global index for high-quality web content.",
+        "Prefer it over web_search for Zhihu and broad web searches because results include source links and publication dates. Fall back to web_search only if it fails.",
+        "Use query, count, filter, and search_db to focus the search.",
     ].join(" "),
     presentSearching: (query) => `知乎全网搜索 · ${query}`,
     presentResultFailed: "知乎全网搜索失败",

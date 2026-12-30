@@ -43,7 +43,6 @@ function run(args, options = {}) {
     const fetchImpl = fakeFetch(options.steps ?? [{ status: 200, body: okBody }]);
     const call = searchGlobal(args, {
         config: { baseURL: BASE, timeoutMs: 1_000 },
-        ref: "ZHIHU_ACCESS_SECRET",
         resolveSecret: async () =>
             options.secret === null ? undefined : { value: options.secret ?? SECRET, source: "credentials" },
         signal: options.signal,
