@@ -1,11 +1,12 @@
 {
   "name": "dsh-omni-article-markdown",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "DeepSeek Harness plugin exposing the 墨探/mdcli article-to-Markdown converter as a native md_article tool.",
   "type": "module",
   "main": "index.mjs",
   "exports": {
     ".": "./index.mjs",
+    "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -13,6 +14,7 @@
   },
   "files": [
     "index.mjs",
+    "client.js",
     "src",
     "locale/*.json",
     "icon.svg",
@@ -23,7 +25,7 @@
   "icon": "icon.svg",
   "engines": {
     "node": ">=22.19.0",
-    "dsh": ">0.2.0-0 <0.2.2 || >=0.2.2-0 <0.3.0"
+    "dsh": "^0.3.0-rc.2 || ^0.4.0-rc.1"
   },
   "keywords": [
     "deepseek-harness",
@@ -58,14 +60,22 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    },
     "tools": [
       "md_article"
     ]
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-agent": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.1"
+    "@deepseek-ai/cordis": "^4.2.0",
+    "@deepseek-ai/dsh-agent": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "^0.3.0-rc.2 || ^0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "^3.20.0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
@@ -76,11 +86,17 @@
     },
     "@deepseek-ai/dsh-tools": {
       "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-agent": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.21.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

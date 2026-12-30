@@ -38,7 +38,7 @@ export function classifyFailure(message, context = {}) {
             retryable: true,
             message:
                 "mdcli 调用超时。动态渲染站点（首次启动 Playwright/Chromium）或网络较慢时常见；可稍后重试，" +
-                "或对本地已保存的 HTML 文件使用 md_article（url 传文件路径）离线转换。",
+                "或对本地已保存的 HTML 文件使用 md_article（url_or_path 传文件路径）离线转换。",
         };
     }
     if (/playwright|chromium|executable doesn't exist|browser.*(not|un)install/i.test(text)) {
@@ -55,16 +55,16 @@ export function classifyFailure(message, context = {}) {
             kind: FAILURE_KINDS.extract,
             retryable: false,
             message:
-                "该页不适合作为文章提取（列表页/纯 JS 空壳/非内容页）。先用 md_article 带 raw_html: true 确认 HTML 是否含正文：" +
-                "若 HTTP 返回的 HTML 里本来就找不到正文文字，说明是动态渲染站点，直接正常调用 md_article 即可（会自动启用浏览器）；" +
-                "确属不支持的站点时，向用户说明并改用其他方式获取内容。",
+                "该页不适合作为文章提取（列表页/纯 JS 空壳/非内容页）。若 HTTP 返回的 HTML 本来就找不到正文文字，" +
+                "说明是动态渲染站点，直接正常调用 md_article 即可（会自动启用浏览器）；确属不支持的站点时，向用户说明并改用其他方式获取内容。",
         };
     }
     if (/ssl|certificate/i.test(lower)) {
         return {
             kind: FAILURE_KINDS.ssl,
             retryable: true,
-            message: "SSL 证书校验失败。若确认目标站证书链异常，可设 no_verify_ssl: true 重试（不推荐）。",
+            message:
+                "SSL 证书校验失败。若确认目标站证书链异常，可在插件详情页的配置中设置 noVerifySsl: true（或在 profile 的 cordis.patch.yml 中设置；不推荐）。",
         };
     }
     if (/timeout|timed out|etimedout|connection reset|network is unreachable/i.test(lower)) {
@@ -80,7 +80,7 @@ export function classifyFailure(message, context = {}) {
             retryable: false,
             message:
                 `当前 mdcli 不支持 --truncate（需要 >= ${TRUNCATE_MIN_VERSION}）。升级：uv tool upgrade omni-article-markdown` +
-                "（或 pipx upgrade omni-article-markdown），或先不传 max_tokens。",
+                "（或 pipx upgrade omni-article-markdown），或先不传 truncate_tokens。",
         };
     }
     return {

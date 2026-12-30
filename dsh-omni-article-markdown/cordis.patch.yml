@@ -10,10 +10,15 @@
 #
 #   - id: omni-article-markdown
 #     config:
-#       allowInstall: false
+#       command: /usr/local/bin/mdcli
+#       # noVerifySsl: true
 #
 # Do not restate the whole config there: the config object is replaced, not
 # merged, so a partial row silently resets the other keys to their defaults.
+# In the Web GUI, Plugins -> Omni article -> Settings edits the four volatile
+# Config fields through DSH's configForms; only changed keys are written. An
+# empty command triggers read-only discovery and is filled in when found. The
+# plugin never installs mdcli; it only installs Playwright Chromium on demand.
 - insert:
     - id: omni-article-markdown
       name: dsh-omni-article-markdown

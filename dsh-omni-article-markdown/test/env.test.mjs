@@ -84,6 +84,22 @@ test("probeMdcli finds a user-tool binary through PATH", async () => {
     }
 });
 
+test("default discovery resolves the found binary to an absolute path", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "omni-env-"));
+    const bin = join(dir, "mdcli");
+    await writeFile(bin, '#!/bin/sh\necho "mdcli, version 0.2.4"\n', { mode: 0o755 });
+    const previous = process.env.PATH;
+    process.env.PATH = dir;
+    try {
+        const info = await probeMdcli("");
+        assert.equal(info.installed, true);
+        assert.equal(info.bin, bin);
+        assert.equal(info.version, "0.2.4");
+    } finally {
+        process.env.PATH = previous;
+    }
+});
+
 test("probeMdcli skips a PATH entry that is not executable", async () => {
     const dir = await mkdtemp(join(tmpdir(), "omni-env-"));
     const nested = join(dir, "bin");

@@ -12,11 +12,10 @@ const patch = await readFile(new URL("cordis.patch.yml", root), "utf8");
  * semver is not a dependency here, so this asserts the shape the host needs,
  * not the full range grammar (see the engines test for range behavior).
  */
-test("engines.dsh is the only dsh requirement gate", () => {
+test("engines.dsh is the only dsh requirement gate and supports 0.3/0.4", () => {
     assert.equal(typeof manifest.engines?.dsh, "string");
-    // A bare `>=0.2.1` never matches a prerelease such as 0.2.2-rc.1, which made
-    // dsh skip this bundle entirely; the range must name prerelease anchors.
-    assert.match(manifest.engines.dsh, /-0\b/u, "range must include a prerelease anchor (e.g. >=0.2.2-0)");
+    // Prerelease anchors keep both the 0.3.0-rc line and the 0.4.0-rc line loadable.
+    assert.equal(manifest.engines.dsh, "^0.3.0-rc.2 || ^0.4.0-rc.1");
     assert.ok(!manifest.engines.dsh.includes("workspace:"), "workspace: ranges are unmet for engines.dsh");
 });
 
@@ -27,6 +26,12 @@ test("the bundle points at an existing patch file and a loadable entry", () => {
     assert.ok(manifest.files.includes("index.mjs"));
     assert.ok(manifest.files.includes("src"));
     assert.ok(manifest.files.includes("cordis.patch.yml"));
+    assert.ok(manifest.files.includes("client.js"), "the configuration page must ship in the tarball");
+    assert.equal(manifest.exports["./client"], "./client.js");
+    assert.deepEqual(manifest.dsh?.client, {
+        platform: "web",
+        inject: ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-settings"],
+    });
     assert.ok(!manifest.files.some((entry) => /skill/i.test(entry)), "no skill asset may ship");
 });
 
@@ -49,6 +54,8 @@ test("display metadata ships as exported locale JSON with an icon", async () => 
     assert.ok(manifest.exports["./locale/*.json"], "locale files must be exported for Plugin Manager");
     assert.ok(manifest.exports["./icon"], "the icon must be exported as ./icon");
     assert.ok(manifest.files.includes("locale/*.json"), "locale files must ship in the tarball");
+    assert.equal(manifest.icon, "icon.svg");
+    assert.equal(manifest.exports["./icon"], "./icon.svg");
     assert.ok(manifest.files.includes("icon.svg"), "the icon must ship in the tarball");
 
     for (const language of ["en", "zh"]) {
@@ -76,4 +83,12 @@ test("peer dependencies are host-provided and match the shipped runtime", () => 
     // The plugin registers no skill, so it must not depend on the skill registry.
     assert.equal(manifest.peerDependencies["@deepseek-ai/dsh-skill"], undefined);
     assert.equal(manifest.devDependencies["@deepseek-ai/dsh-skill"], undefined);
+    assert.equal(manifest.peerDependencies["@deepseek-ai/dsh-agent"], "^0.3.0-rc.2 || ^0.4.0-rc.1");
+    assert.equal(manifest.peerDependencies["@deepseek-ai/dsh-tools"], "^0.3.0-rc.2 || ^0.4.0-rc.1");
+    assert.equal(manifest.devDependencies["@deepseek-ai/dsh-tools"], "0.4.0-rc.1");
+    assert.equal(manifest.peerDependencies["@deepseek-ai/schemastery"], "^3.20.0");
+    assert.equal(manifest.peerDependenciesMeta["@deepseek-ai/schemastery"]?.optional, true);
+    assert.equal(manifest.devDependencies["@deepseek-ai/schemastery"], "~3.21.0");
+    assert.equal(manifest.devDependencies.react, "19.3.1");
+    assert.equal(manifest.devDependencies["react-dom"], "19.3.1");
 });

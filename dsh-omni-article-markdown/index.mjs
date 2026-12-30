@@ -2,18 +2,22 @@
  * dsh-omni-article-markdown — expose the 墨探 (mdcli) article-to-Markdown
  * converter as a native DeepSeek Harness tool.
  *
- * The plugin owns the workflow the original prompt-only skill made the model
- * orchestrate by hand: locate or install `mdcli`, resolve paths against the
- * working directory, forward `--truncate` / `--save` / `read`, retry once on
- * transient failures, and turn stderr into actionable guidance. It registers
- * no skill: the tool declaration already carries the capability and its usage.
+ * It mirrors the upstream MCP server's single `md_article(url_or_path,
+ * truncate_tokens?)` tool as a native DSH tool, so no long-lived MCP process is
+ * needed. The plugin locates `mdcli`, resolves local paths against the working
+ * directory, forwards `--truncate`, retries once on transient failures, and
+ * turns stderr into actionable guidance. It never installs mdcli; it installs
+ * Playwright Chromium only when mdcli reports the browser is missing. It
+ * registers no skill.
  *
  * @module dsh-omni-article-markdown
  */
 import { convertArticle } from "./src/convert.mjs";
+import { Config, DEFAULTS } from "./src/config.mjs";
+import { DETECT_ROUTE, createDetectRoute } from "./src/detect-route.mjs";
 import { createProbeCache, probeMdcli } from "./src/env.mjs";
-import { createInstallCache, installBrowser, installMdcli } from "./src/setup.mjs";
-import { OUTPUT_SCHEMA, PARAMETERS, shortLabel, stringsFor } from "./src/tool.mjs";
+import { installBrowser } from "./src/setup.mjs";
+import { DESCRIPTION, OUTPUT_SCHEMA, PARAMETERS, shortLabel, stringsFor } from "./src/tool.mjs";
 
 /** Stable Cordis plugin name. */
 export const name = "omni-article-markdown";
@@ -39,53 +43,48 @@ export const inject = ["tools"];
  */
 function optional(ctx, key) {
     try {
+        const viaGet = ctx.get?.(key);
+        if (viaGet !== undefined) return viaGet;
+    } catch {
+        /* fall through */
+    }
+    try {
         return ctx[key];
     } catch {
         return undefined;
     }
 }
 
-/** Defaults for every configuration key; also the documented contract. */
-export const DEFAULTS = Object.freeze({
-    command: "",
-    allowInstall: true,
-    installTimeoutMs: 600_000,
-    timeoutMs: 120_000,
-});
-
 /**
- * Resolve a plugin configuration fragment into validated settings.
- * @param {Record<string, unknown>} [raw] - loader-provided config.
- * @returns {typeof DEFAULTS} complete settings.
- * @throws {Error} on an unknown key or a value of the wrong type.
+ * Mount the read-only mdcli detection route used by the settings page to
+ * auto-fill an empty command field and show a found/missing indicator.
+ *
+ * `connection` is not part of `inject`: headless hosts have no web carrier and
+ * must still load the tool. The route carries no configuration writes and no
+ * credentials; it only reports whether a candidate executable runs.
+ * @param {object} ctx - plugin context.
+ * @returns {void}
  */
-export function resolveConfig(raw = {}) {
-    const known = new Set(Object.keys(DEFAULTS));
-    for (const key of Object.keys(raw ?? {})) {
-        if (!known.has(key)) {
-            throw new Error(`${name}: unknown config key "${key}" (expected: ${[...known].join(", ")})`);
+export function mountDetectRoute(ctx) {
+    if (typeof ctx?.inject !== "function") return;
+    ctx.inject(["connection"], (inner) => {
+        const connection = optional(inner, "connection");
+        if (typeof connection?.fetch?.register !== "function") return;
+        const dispose = connection.fetch.register({
+            path: DETECT_ROUTE,
+            methods: ["POST"],
+            requestBody: "buffered",
+            fetch: createDetectRoute({ ctx: inner }),
+        });
+        if (typeof dispose === "function") {
+            optional(ctx, "effect")?.(() => () => {
+                void dispose();
+            });
         }
-    }
-    /** @type {Record<string, unknown>} */
-    const config = { ...DEFAULTS };
-    for (const [key, value] of Object.entries(raw ?? {})) {
-        if (value === undefined) continue;
-        const fallback = DEFAULTS[key];
-        if (typeof fallback === "string") {
-            if (typeof value !== "string") throw new Error(`${name}: config "${key}" must be a string`);
-            config[key] = value.trim();
-        } else if (typeof fallback === "boolean") {
-            if (typeof value !== "boolean") throw new Error(`${name}: config "${key}" must be a boolean`);
-            config[key] = value;
-        } else {
-            if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-                throw new Error(`${name}: config "${key}" must be a positive number`);
-            }
-            config[key] = value;
-        }
-    }
-    return config;
+    });
 }
+
+export { Config, DEFAULTS } from "./src/config.mjs";
 
 /**
  * Mount the `md_article` tool.
@@ -93,50 +92,47 @@ export function resolveConfig(raw = {}) {
  * @param {Record<string, unknown>} [rawConfig] - loader config.
  * @returns {Promise<void>} after registration.
  */
-export async function apply(ctx, rawConfig = {}) {
-    const config = resolveConfig(rawConfig);
+export async function apply(ctx, config = {}) {
+    const logger = optional(ctx, "logger");
+    for (const key of Object.keys(config)) {
+        if (key === "allowInstall") {
+            logger?.warn?.(
+                "%s: legacy config key allowInstall is ignored; mdcli is no longer installed automatically",
+                name,
+            );
+            continue;
+        }
+        if (!Object.hasOwn(DEFAULTS, key)) {
+            throw new Error(`${name}: unknown config key "${key}" (expected: ${Object.keys(DEFAULTS).join(", ")})`);
+        }
+    }
     const text = stringsFor(optional(ctx, "i18n")?.locale);
 
-    const probe = createProbeCache(() => probeMdcli(config.command));
-    const installs = createInstallCache((signal) =>
-        installMdcli({
-            timeoutMs: config.installTimeoutMs,
-            signal,
-            probe: async () => {
-                probe.invalidate();
-                return probe.get();
-            },
-            onProgress: (line) => ctx.logger.info("%s: mdcli install: %s", name, line),
-        }),
-    );
+    const probe = createProbeCache(() => probeMdcli(String(config.command.get() ?? "").trim()));
 
     const { defineTool } = await import("@deepseek-ai/dsh-tools");
 
     const runtime = {
         probe: () => probe.get(),
         invalidateProbe: () => probe.invalidate(),
-        install: (signal) => installs.get(signal),
         installBrowser: (bin, signal) =>
             installBrowser({
                 bin,
-                timeoutMs: config.installTimeoutMs,
+                timeoutMs: config.installTimeoutMs.get(),
                 signal,
-                onProgress: (line) => ctx.logger.info("%s: chromium install: %s", name, line),
+                onProgress: (line) => logger?.info?.("%s: chromium install: %s", name, line),
             }),
         run: (options) => import("./src/run.mjs").then(({ runMdcli }) => runMdcli(options)),
     };
 
-    ctx.tools.register(
+    const buildTool = () =>
         defineTool({
             name: "md_article",
-            description: text.description,
+            description: DESCRIPTION,
             parameters: PARAMETERS,
             output: {
                 schema: OUTPUT_SCHEMA,
                 render(_args, value) {
-                    if (value.saved_path) {
-                        return [{ type: "text", text: text.presentResultSaved(value.saved_path, value.truncated) }];
-                    }
                     return [{ type: "text", text: value.markdown }];
                 },
             },
@@ -147,40 +143,58 @@ export async function apply(ctx, rawConfig = {}) {
                     try {
                         cwd = await workingDirectory.ensure(exec.agent, exec.signal);
                     } catch (error) {
-                        ctx.logger.warn(
+                        logger?.warn?.(
                             "%s: working directory unavailable, using process cwd: %s",
                             name,
                             error.message,
                         );
                     }
                 }
+                const limits = {
+                    timeoutMs: config.timeoutMs.get(),
+                    noVerifySsl: config.noVerifySsl.get(),
+                };
                 return convertArticle(args, {
                     exec,
                     cwd,
                     runtime,
-                    limits: { timeoutMs: config.timeoutMs, allowInstall: config.allowInstall },
+                    limits,
                     text,
                 });
             },
             isConcurrencySafe: () => true,
-            timeoutMs: config.timeoutMs * 2 + 60_000,
+            timeoutMs: config.timeoutMs.get() * 2 + 60_000,
             presentCall(args) {
-                const target = shortLabel(String(args?.url ?? ""));
-                const title =
-                    args?.raw_html === true
-                        ? text.presentRaw(target)
-                        : typeof args?.save === "string" && args.save !== ""
-                          ? text.presentSaving(target)
-                          : text.presentFetching(target);
-                return { card: "generic", title, kind: "fetch" };
+                const target = shortLabel(String(args?.url_or_path ?? ""));
+                return { card: "generic", title: text.presentFetching(target), kind: "fetch" };
             },
             presentResult(_args, result) {
                 // Presentation may replay arbitrary logged values: never throw here.
                 if (!result?.isError) return undefined;
                 return { card: "generic", content: [{ type: "text", text: text.presentResultFailed }] };
             },
-        }),
-    );
+        });
 
-    optional(ctx, "effect")?.(() => () => probe.invalidate());
+    let disposeTool;
+    const registerTool = () => {
+        disposeTool?.();
+        disposeTool = ctx.tools.register(buildTool());
+    };
+    registerTool();
+
+    const on = optional(ctx, "on");
+    if (typeof on === "function") {
+        on.call(ctx, "loader/volatile-update", (paths) => {
+            const changed = new Set((paths ?? []).map((path) => path?.[0]));
+            if (changed.has("command")) probe.invalidate();
+            if (changed.has("timeoutMs")) registerTool();
+        });
+    }
+
+    mountDetectRoute(ctx);
+
+    optional(ctx, "effect")?.(() => () => {
+        disposeTool?.();
+        probe.invalidate();
+    });
 }

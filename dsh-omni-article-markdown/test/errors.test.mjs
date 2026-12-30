@@ -3,11 +3,12 @@ import { test } from "node:test";
 
 import { classifyFailure, shouldRetry } from "../src/errors.mjs";
 
-test("extraction failures point at raw_html and are not retried", () => {
+test("extraction failures are not retried and do not mention removed options", () => {
     const failure = classifyFailure("Failed to extract article content.");
     assert.equal(failure.kind, "extract");
     assert.equal(shouldRetry(failure), false);
-    assert.match(failure.message, /raw_html: true/u);
+    assert.match(failure.message, /不适合作为文章提取/u);
+    assert.doesNotMatch(failure.message, /raw_html|max_tokens|no_verify_ssl/u);
 });
 
 test("browser failures name the Chromium install command", () => {
@@ -17,11 +18,12 @@ test("browser failures name the Chromium install command", () => {
     assert.match(failure.message, /playwright install chromium/u);
 });
 
-test("SSL failures are retried once and suggest no_verify_ssl", () => {
+test("SSL failures are retried once and point at the plugin noVerifySsl option", () => {
     const failure = classifyFailure("SSLError: certificate verify failed");
     assert.equal(failure.kind, "ssl");
     assert.equal(shouldRetry(failure), true);
-    assert.match(failure.message, /no_verify_ssl: true/u);
+    assert.match(failure.message, /noVerifySsl: true/u);
+    assert.match(failure.message, /cordis\.patch\.yml/u);
 });
 
 test("network timeouts are retryable", () => {

@@ -3,36 +3,84 @@
  *
  * Resolution order:
  *   1. an explicit absolute or PATH name from plugin config;
- *   2. `mdcli` on PATH (with the usual user-tool directories appended);
- *   3. the well-known user-tool locations (`~/.local/bin/mdcli`).
+ *   2. `mdcli` on PATH plus the usual user-tool directories;
+ *   3. the well-known user-tool locations (`~/.local/bin`, `~/.local/pipx/bin`,
+ *      the pipx/uv tool bin overrides, and Homebrew's bin directories).
+ *
+ * Default discovery resolves candidates to absolute paths, so the settings
+ * page can fill the detected path into its text field. Discovery never
+ * installs anything: a missing mdcli is reported as missing.
  *
  * The result carries the parsed semantic version because option support is
  * version-gated: `--truncate` only exists in mdcli >= 0.2.4.
  */
 import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { access } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 /** Minimum mdcli release that understands `parse --truncate [N]`. */
 export const TRUNCATE_MIN_VERSION = "0.2.4";
 
-/** Directories appended to PATH when probing, covering uv tool / pipx defaults. */
-function probePath() {
+/**
+ * Directories searched for an executable, in priority order. The current PATH
+ * comes first; the extra entries cover uv tool / pipx defaults and Homebrew.
+ * @returns {string[]} unique search directories.
+ */
+function searchDirs() {
     const home = homedir();
     const extras = [
+        process.env.PIPX_BIN_DIR,
+        process.env.UV_TOOL_BIN_DIR,
         join(home, ".local", "bin"),
         join(home, ".local", "pipx", "bin"),
         "/opt/homebrew/bin",
         "/usr/local/bin",
-    ];
-    const current = (process.env.PATH ?? "").split(":").filter(Boolean);
-    return [...new Set([...current, ...extras])].join(":");
+    ].filter((dir) => typeof dir === "string" && dir !== "");
+    const current = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+    return [...new Set([...current, ...extras])];
 }
 
-/** Well-known install locations probed after a PATH lookup misses. */
-function fallbackCandidates() {
-    const home = homedir();
-    return [join(home, ".local", "bin", "mdcli"), join(home, ".local", "pipx", "bin", "mdcli")];
+/** PATH used by child probes so PATH-resolved helpers see the same directories. */
+function probePath() {
+    return searchDirs().join(delimiter);
+}
+
+/**
+ * Whether a candidate path is executable by the current user.
+ * @param {string} file - absolute candidate path.
+ * @returns {Promise<boolean>} true when it can be executed.
+ */
+async function isExecutable(file) {
+    try {
+        await access(file, constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Expand one command into executable candidates.
+ *
+ * A configured path is used as-is. A bare configured name is resolved against
+ * the search directories, with the raw name kept as a last-resort fallback for
+ * hosts where the OS resolves executables in another way. An empty command
+ * searches ONLY the default directories and returns absolute paths.
+ * @param {string} command - configured command; empty means auto-detect.
+ * @returns {Promise<string[]>} ordered candidates to version-probe.
+ */
+async function candidatesFor(command) {
+    if (command !== "" && (command.includes("/") || command.includes("\\"))) return [command];
+    const name = command || "mdcli";
+    const paths = searchDirs().map((dir) => join(dir, name));
+    const executable = [];
+    for (const path of paths) {
+        if (await isExecutable(path)) executable.push(path);
+    }
+    if (command !== "" && executable.length === 0) return [command];
+    return executable;
 }
 
 /**
@@ -104,7 +152,7 @@ function runVersion(bin, timeoutMs) {
  * @returns {Promise<ProbeResult>} what was found, where, and which version.
  */
 export async function probeMdcli(command = "", probeTimeoutMs = 10_000) {
-    const candidates = command ? [command] : ["mdcli", ...fallbackCandidates()];
+    const candidates = await candidatesFor(command.trim());
     let lastError = null;
     for (const bin of candidates) {
         const result = await runVersion(bin, probeTimeoutMs);

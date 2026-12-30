@@ -5,9 +5,8 @@
  *
  *   FAKE_MDCLI_VERSION    version reported by --version (default 0.2.4)
  *   FAKE_MDCLI_LOG        file that receives one JSON argv line per call
- *   FAKE_MDCLI_MODE       ok | error | timeout | empty | save | browser
+ *   FAKE_MDCLI_MODE       ok | error | empty | browser
  *   FAKE_MDCLI_SLEEP_MS   delay before acting (timeout tests)
- *   FAKE_MDCLI_SAVELESS   when set, a save reports success without a path
  */
 import { appendFileSync } from "node:fs";
 
@@ -28,9 +27,6 @@ const wait = () => new Promise((resolve) => setTimeout(resolve, sleepMs));
 
 await wait();
 
-const saveIndex = argv.findIndex((a) => a === "-s" || a === "--save");
-const target = argv[1] ?? "";
-
 switch (mode) {
     case "error":
         process.stderr.write("Error: Failed to extract article content.\n");
@@ -43,26 +39,12 @@ switch (mode) {
     case "empty":
         process.exit(0);
         break;
-    case "save": {
-        const dir = saveIndex >= 0 ? argv[saveIndex + 1] : "./";
-        process.stderr.write("Rendering page > running\n");
-        if (!process.env.FAKE_MDCLI_SAVELESS) {
-            process.stderr.write(`Article saved to: ${dir.replace(/\/$/u, "")}/article-file.md\n`);
-        }
-        process.exit(0);
-        break;
-    }
     default: {
         const truncated = argv.includes("--truncate");
         const body = truncated
             ? "# Title\n\nFirst paragraph only.\n\n…[truncated]"
             : "# Title\n\nFirst paragraph.\n\nSecond paragraph.";
-        if (saveIndex >= 0) {
-            const dir = argv[saveIndex + 1];
-            process.stderr.write(`Article saved to: ${dir.replace(/\/$/u, "")}/Title.md\n`);
-        } else {
-            process.stdout.write(`${body}\n`);
-        }
+        process.stdout.write(`${body}\n`);
         process.exit(0);
     }
 }

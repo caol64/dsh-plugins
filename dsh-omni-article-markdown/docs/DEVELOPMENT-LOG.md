@@ -1,8 +1,8 @@
 # 开发复盘：把 omni-article-markdown skill 做成 DSH 插件
 
-> 记录时间：2026-11-18
-> 插件版本：0.1.0（`dsh-omni-article-markdown`）
-> 运行环境：DSH 0.2.2-rc.1 · Node 24.14.1 · pnpm 10.33.0 · mdcli 0.2.4
+> 记录时间：2026-11-18；2026-12-30 按上游 MCP Server 接口重构，并新增插件详情页配置页（随后迁移到 native Config 表单；再移除 mdcli 自动安装，改为配置页自动探测）
+> 插件版本：0.5.0（`dsh-omni-article-markdown`）
+> 运行环境：DSH 0.3.0 / 0.4.0-rc.1 · Node 24.14.1 · pnpm 10.33.0 · mdcli 0.2.4+
 
 ---
 
@@ -18,13 +18,13 @@
 本次开发把它升级为一个 **DSH 插件**，交付物只有一个：原生工具 **`md_article`**。
 
 ```
-调用方（模型） ── md_article(url, max_tokens, save, raw_html …) ──┐
+调用方（模型） ── md_article(url_or_path, truncate_tokens?) ──┐
                                                                  │
                      index.mjs（薄注册层：校验配置、注册工具）      │
                                                                  ▼
                      src/convert.mjs（一次转换的完整生命周期）
                         ├─ env.mjs    定位 mdcli、版本门禁
-                        ├─ setup.mjs  缺失时自动安装 mdcli / Chromium
+                        ├─ setup.mjs  仅在缺浏览器时补装 Playwright Chromium
                         ├─ run.mjs    子进程调用、超时、取消、退出码
                         └─ errors.mjs 失败分类 → 可行动的提示文案
 ```
@@ -35,15 +35,18 @@
 
 | 文件 | 唯一职责 | 关键导出 |
 |---|---|---|
-| `index.mjs` | 薄注册层：校验配置、注册工具、定义 `presentCall` | `name` `inject` `DEFAULTS` `resolveConfig` `apply` |
-| `src/convert.mjs` | 一次调用的完整生命周期（解析目标 → 确保工具 → 执行 → 重试 → 投影结果） | `convertArticle` `resolveTarget` `resolveSaveTarget` `projectResult` |
-| `src/env.mjs` | 定位 `mdcli` 并解析版本；`--truncate` 能力门禁 | `probeMdcli` `supportsTruncate` `TRUNCATE_MIN_VERSION` |
-| `src/run.mjs` | 参数数组组装、spawn、超时、SIGTERM→SIGKILL、stderr 解析 | `buildArgs` `runMdcli` `TRUNCATE_MARK` |
+| `index.mjs` | 薄注册层：注册工具、定义 `presentCall`、监听 volatile 更新并同步工具 timeout | `name` `inject` `Config` `apply` |
+| `client.js` | 插件详情页的配置页；只依赖平台种子 `react`，经 `ctx.configForms` 读写 | `window.__ModuleLoader__` 注册项 |
+| `src/config.mjs` | 配置契约：Schemastery `Config`（4 个字段全部 `.volatile()`）、默认值、行 id | `ROW_ID` `DEFAULTS` `Config` |
+| `src/detect-route.mjs` | 配置页只读探测路由：默认位置发现 mdcli、返回路径/版本，不保存配置 | `DETECT_ROUTE` `createDetectRoute` |
+| `src/convert.mjs` | 一次调用的完整生命周期（解析目标 → 确保工具 → 执行 → 重试 → 投影结果） | `convertArticle` `resolveTarget` `projectResult` |
+| `src/env.mjs` | 定位 `mdcli`（默认搜索返回绝对路径）并解析版本；`--truncate` 能力门禁 | `probeMdcli` `supportsTruncate` `TRUNCATE_MIN_VERSION` |
+| `src/run.mjs` | 参数数组组装、spawn、超时、SIGTERM→SIGKILL、stderr 解析 | `buildArgs` `runMdcli` `isTokenBudget` |
 | `src/errors.mjs` | mdcli 失败文本 → 分类 + 是否值得重试 + 可行动文案 | `classifyFailure` `shouldRetry` |
-| `src/setup.mjs` | pipx → uv → pip 的安装策略、Chromium 补装、结果缓存 | `installMdcli` `installBrowser` |
-| `src/tool.mjs` | 工具描述、参数 authoring DSL、输出 schema、中英文文案 | `PARAMETERS` `OUTPUT_SCHEMA` `stringsFor` |
+| `src/setup.mjs` | 仅 Playwright Chromium 补装（定位 mdcli 的 shebang 解释器） | `installBrowser` `pythonFor` |
+| `src/tool.mjs` | 工具描述、参数 authoring DSL、输出 schema、中英文文案 | `DESCRIPTION` `PARAMETERS` `OUTPUT_SCHEMA` `stringsFor` |
 
-依赖方向是单向的：`index → convert → {run, env, errors}`，`setup` 只通过 `index` 注入的 runtime 被 `convert` 调用。没有任何文件反向依赖 `index`，也没有循环。
+依赖方向是单向的：`index → {convert, config, detect-route}`，`convert → {run, env, errors}`，`setup` 只通过 `index` 注入的 runtime 被 `convert` 调用。没有任何文件反向依赖 `index`，也没有循环。
 
 **为什么 `index.mjs` 必须薄**：它是插件被 Cordis 加载的唯一入口，任何在这里抛出的异常都会导致插件激活失败（见 §4.2）。业务逻辑一旦堆进来，出错半径就会从“一次调用失败”扩大为“整个服务起不来”。
 
@@ -69,6 +72,10 @@
 export const inject = ['tools'];
 
 function optional(ctx, key) {
+  try {
+    const viaGet = ctx.get?.(key);
+    if (viaGet !== undefined) return viaGet;
+  } catch { /* fall through */ }
   try { return ctx[key]; }
   catch { return undefined; }   // Cordis 对未注入服务的访问会抛错
 }
@@ -78,29 +85,36 @@ function optional(ctx, key) {
 
 ### 3.3 截断交给 mdcli，插件只做版本门禁
 
-`mdcli 0.2.4` 起提供 `--truncate [N]`：按空行分块收尾、代码围栏不被劈坏、末尾 `…[truncated]`、可与 `-s` 组合。插件**不自研截断**（早期 0.2.2 时代曾设计过 `truncate.mjs`，0.2.4 后整体删除），只做两件事：
+`mdcli 0.2.4` 起提供 `--truncate [N]`：按空行分块收尾、代码围栏不被劈坏、末尾 `…[truncated]`。插件**不自研截断**（早期 0.2.2 时代曾设计过 `truncate.mjs`，0.2.4 后整体删除），只做两件事：
 
-- 未传 `max_tokens` 时**不**附加该参数（裸 `--truncate` 会启用 800 的默认值）；
+- 未传 `truncate_tokens` 时**不**附加该参数（裸 `--truncate` 会启用 800 的默认值）；
 - 版本 < 0.2.4 且请求了截断时，直接给出升级指令，而不是静默降级或传入未知选项。
 
-判定“是否被截断”只看输出是否以 `…[truncated]` 结尾，不在插件侧重复计算 token。
+`truncate_tokens` 必须是 ≥1 的整数；非法值在调用 mdcli 之前直接拒绝，与 MCP Server 的 `Field(ge=1)` 一致。
 
-### 3.4 `save` 由插件先落盘目录
+### 3.4 与上游 MCP Server 的工具接口对齐
 
-mdcli 只按 `Path.is_dir()` 判断 `--save`：路径**已存在为目录**才当目录，否则当作文件名写出。直接透传会得到两个坏结果：
+上游同时提供 `mdcli mcp`（stdio MCP Server）和 DSH 插件两种接入方式，底层都是同一套 mdcli 转换能力。DSH 插件的价值在于**不需要保持一个长期运行的 MCP 进程**，每次工具调用按需启动一次 mdcli。
 
-- `save: "./out"`（目录不存在）→ 生成一个名为 `out` 的文件，标题丢失；
-- `save: "notes/article"`（多级且不存在）→ 直接失败。
+因此插件的模型工具与 MCP Server 完全对齐：只暴露 `md_article(url_or_path, truncate_tokens?)`，返回 Markdown 文本。早期插件额外暴露的 `save` / `raw_html` / `prettify` / 工具级 `no_verify_ssl` 已被移除；其中 SSL 校验开关改由插件配置 `noVerifySsl` 承担，对应 `mdcli mcp --no-verify-ssl` 这一服务器启动选项。
 
-因此 `resolveSaveTarget()` 先按“有无扩展名”判定是文件还是目录，再 `mkdir -p`，然后交给 mdcli。
+目标校验也与 MCP 的 `_normalize_target` 一致：去空白、拒绝空值；接受 `http(s)://`、`file://` 以及 `.html` / `.htm` / `.xhtml` 本地文件（后缀不区分大小写），其他扩展名或缺失文件返回可行动错误。相对路径由 DSH 插件按会话工作目录解析，比 MCP 依赖宿主进程 cwd 更适合会话场景。
 
 ### 3.5 失败一律翻译成“下一步该做什么”
 
-`classifyFailure()` 把 stderr 映射为六类：`extract` / `browser` / `timeout` / `ssl` / `empty` / `unsupported-option` / `other`，每类附带可执行建议，并标注是否值得自动重试一次。SSL 与网络类各重试一次；提取失败不重试（重试也没有意义）。
+`classifyFailure()` 把 stderr 映射为 `extract` / `browser` / `timeout` / `ssl` / `unsupported-option` / `other`，每类附带可执行建议，并标注是否值得自动重试一次。SSL 与网络类各重试一次；提取失败不重试（重试也没有意义）。提示文案不再引用已移除的工具参数；SSL 提示改为插件配置 `noVerifySsl`。
 
-### 3.6 安装策略
+### 3.6 探测与安装策略
 
-缺失 `mdcli` 时依次尝试 `pipx` → `uv tool` → `python3 -m pip install --user`，全部是隔离环境，不污染系统 Python；成功/失败结果分别缓存 24 小时 / 1 小时，并用互斥锁避免并发重复安装。Chromium 只在 mdcli 明确报缺失时补装，且用 mdcli 自身的 shebang 解释器安装。
+**插件不安装 mdcli**。配置 `command` 留空时，默认搜索当前 `PATH`、`PIPX_BIN_DIR` / `UV_TOOL_BIN_DIR`、`~/.local/bin`、`~/.local/pipx/bin`、`/opt/homebrew/bin`、`/usr/local/bin`，并返回找到的绝对路径；配置了 `command` 时只探测该命令。缺失时工具直接报错并给出手动安装命令，配置页则显示红色叉号。Chromium 仍是唯一会自动安装的运行时：只在 mdcli 明确报缺失时补装，且用 mdcli 自身的 shebang 解释器安装。
+
+### 3.7 配置页（2026-12-30 新增，随后迁移到 native Config 表单）
+
+4 个原本只能写在 `cordis.patch.yml` 的配置键，现在可在 Web GUI 的 **Plugins → Omni article → Settings** 编辑。页面注册在 `plugins.bundle.config`（`key` 为包名 `dsh-omni-article-markdown`），**不使用** `settings.section`，因此只出现在插件详情页。
+
+bundle 级配置页只收到 `{view:'page'}`，没有统一的表单对象。最初版本因此自己写了一条 exact Fetch 路由，把完整配置交给 `configEditor.edit()` 并重载插件。随后按 DSH 官方模式统一：`src/config.mjs` 导出 Schemastery `Config`，4 个字段全部 `.volatile()`；运行时逐次读 `.get()`，Client 注入 `slots`/`locale`/`configForms`，通过 `ctx.configForms.get("omni-article-markdown")` 读写、`whileServed` 和 `slots.inject` 等待命名空间/槽位。保存只提交改动字段，经 ConfigEditor 写 profile patch，**不再重载插件**。
+
+volatile 带来的运行时约束：`command` 变化要失效 probe 缓存；`timeoutMs` 变化要重新注册工具的固定 `timeoutMs`（工具定义的 deadline 不是动态属性）；`installTimeoutMs` 只在补装 Chromium 时读取。Client 只使用平台种子 `react`，不引入独立存储。页面通过只读的 `POST /api/dsh-omni-article-markdown/detect` 让 Host 在 `command` 为空时搜索默认位置，找到后自动填入文本框；状态用内联 SVG 的绿色对勾 / 红色叉号表示，不使用 emoji。
 
 ---
 
@@ -142,7 +156,7 @@ omni-article-markdown (dsh-omni-article-markdown)
 
 **根因**：`engines.dsh: ">=0.2.1"` 在 semver 语义下**匹配不到预发布版本** `0.2.2-rc.1`（范围里没有预发布锚点时，预发布版本不参与匹配）。dsh 把 `engines.dsh` 当作唯一兼容门禁，不满足就**静默跳过整个 bundle**。
 
-**修复**：改为 `>0.2.0-0 <0.2.2 || >=0.2.2-0 <0.3.0`，并用 semver 实测：`0.2.1-rc.2`/`0.2.2-rc.1`/`0.2.2` 匹配，`0.1.9`/`0.3.0-rc.1` 不匹配。
+**修复**：历史版本曾用 `>0.2.0-0 <0.2.2 || >=0.2.2-0 <0.3.0`；后续按运行中的 DSH 升级为 `^0.3.0-rc.2 || ^0.4.0-rc.1`，同时覆盖 0.3.0 系列与 0.4.0 系列（包括 `0.3.0-rc.2` 与 `0.4.0-rc.1`），并用 `DSH_BIN` 对两个真实宿主分别跑 `check`。
 
 ### 4.4 bundle patch 内联整份 config，覆盖语义是“替换”
 
@@ -150,13 +164,9 @@ omni-article-markdown (dsh-omni-article-markdown)
 
 **修复**：bundle patch 只写 `id` + `name`，全部走默认值；README 注明“覆盖时只写要改的键”。
 
-### 4.5 `save` 指向不存在的目录 → 生成了错误文件名的文件
+### 4.5 历史：save 模式曾需要预先落盘目录
 
-**现象**：`save: "/tmp/omni-test"` 返回“已保存”，但实际生成的文件就叫 `/tmp/omni-test`。
-
-**根因**：mdcli 的 `save()` 只认已存在的目录，其余一律当文件名。插件还把目录路径当作“已保存文件”返回。
-
-**修复**：`resolveSaveTarget()` 预先创建目录/父目录（见 §3.4）。
+早期版本暴露了 MCP 没有的 `save` / `raw_html` / `prettify` 工具参数。`save` 曾因 mdcli 只把已存在的目录当目录而错误地写成文件，后来通过 `resolveSaveTarget()` 修复；在 2026-12-30 按 MCP Server 对齐接口时，整个 `save` / `read` 能力被移除，`resolveSaveTarget()` 与相关测试一并删除。当前插件只转换并返回 Markdown。
 
 ### 4.6 验证手段本身有漏洞
 
@@ -250,6 +260,24 @@ scripts/dev.sh check`）各验一次：`dsh.tools` 写成不存在的工具名�
 **教训**：把"验证方法"产品化成脚本时，脚本本身就是被验证的对象。「自测全绿」只有在有人真的用坏输入把
 它打红过之后，才是一个结论。
 
+### 4.10 文档说配置页会收到 `form`，bundle 级页面实际只拿到 `view`
+
+DSH 0.4.0-rc.1 的插件管理页文档说明自定义插件页面可从 owner 接收 `form.state` / `form.mutate`。但阅读插件管理页实际渲染代码（`lib/client.js`）可见：`plugins.bundle.config` 的渲染调用只传 `{view:'page'}` 和 `entryKey`，**没有 `form`**；带表单的是行级配置路径（`plugins.row.config`）。如果照着文档把页面写成读取 `ownerProps.form`，运行时必然拿到 `undefined`，页面会空白或不可保存。
+
+**当时的修复**：保留 bundle 级页面，改用本插件自己的 exact Fetch 路由 + Host 的 `configEditor`，验证保存后插件会重载。**2026-12-30 后续**：这条路被 native Config 表单替代——bundle 级页面依旧拿不到 owner `form`，但 Client 可以直接从 `ctx.configForms.get(entryId)` 取得该 entry 的 live form（不需要 `ownerProps.form`），因此用 `whileServed` 等命名空间出现、用 form 的 `mutate` 保存。回归保留为：真实 React SSR + 原生 `configForms` 服务替身 + 隔离 Web 宿主实际保存一次，核对 patch 与页面状态。
+
+### 4.11 移除 mdcli 自动安装，强化配置页探测
+
+**需求**：不再替用户安装 mdcli，保留 Chromium 自动补装；配置页在 `command` 留空时于默认位置自动探索，找到后把路径填入文本框，并用绿色对勾表示成功、红色叉号表示失败（均不得使用 emoji）。
+
+**实现**：
+
+- 删除 `allowInstall` 配置与全部 mdcli 安装代码（`installMdcli`、`createInstallCache` 和 `installTimeoutMs` 的安装语义）；`installTimeoutMs` 保留给 Chromium 补装。旧 patch 里的 `allowInstall` 在激活期忽略并记录警告，避免已有用户在升级后插件直接激活失败。
+- `probeMdcli("")` 从默认搜索目录逐项检查可执行文件，返回绝对路径；`PIPX_BIN_DIR` / `UV_TOOL_BIN_DIR` 也纳入搜索。显式 `command` 保持只探测该命令，不回退到默认路径。
+- 新增只读路由 `POST /api/dsh-omni-article-markdown/detect`：接收当前草稿里的 `command`，空值走默认搜索，返回 `found/bin/version`。它不保存配置、不安装任何东西，失败也不把子进程原始输出透给页面。
+- `client.js` 在页面就绪、`command` 变化或点击「重新载入」后防抖探测；探测发现而文本框仍为空时自动填入。状态行用内联 SVG 绘制对勾/叉号，颜色来自成功/危险语义 token，源码中不出现 emoji 字符。
+- 测试拆掉了 3 条“自动安装成功/失败/禁用”用例，新增：只读探测路由的解析与错误映射（7 条）、默认发现返回绝对路径（1 条）、Chromium 补装使用 mdcli 解释器（1 条）、配置页对勾/叉号 SSR（2 条）。`pnpm test` 81/81。
+
 ## 5. 验证方法论（可直接复用）
 
 分三层，**下一层不能靠上一层的结论推出来**。这三层现已固化进 `scripts/dev.sh`。
@@ -257,10 +285,10 @@ scripts/dev.sh check`）各验一次：`dsh.tools` 写成不存在的工具名�
 ### 5.1 单元测试
 
 ```bash
-pnpm test        # 65 个用例，全程离线
+pnpm test        # 81 个用例，全程离线
 ```
 
-用 `test/fixtures/fake-mdcli.mjs` 以环境变量驱动 mdcli 的各分支（成功 / 截断 / 保存 / 报错 / 超时 / 浏览器缺失）。
+用 `test/fixtures/fake-mdcli.mjs` 以环境变量驱动 mdcli 的各分支（成功 / 截断 / 报错 / 超时 / 浏览器缺失）；真实 mdcli 0.2.7 的本地 HTML 转换也已手工验证（`md_article` 返回 Markdown 并支持截断）。`test/plugin.test.mjs` 覆盖 `Config` 的 volatile 字段、校验与 timeout 变更后的工具重注册；`test/client.test.mjs` 与 `test/client-render.test.mjs` 守护“只 require 平台种子”、`whileServed`/slot 等待、真实 React SSR 和页面抛错保底。
 
 ### 5.2 隔离 DSH_HOME 自测（`pnpm run check`）
 
@@ -281,12 +309,12 @@ pnpm run check:installed    # 追加校验安装副本文件集
 - 每次 check 前 `rm -rf` 安装副本：pnpm 按版本号缓存 `file:` 包，版本号不变时会复用旧代码，导致**假阳性**；
 - 脚本内置守卫：任何操作路径落在 `~/.dsh` 下直接拒绝。
 
-探针在宿主进程内读取 `ctx.tools.definitions()`，实测对照：
+探针在宿主进程内读取 `ctx.tools.getAll()`（旧版回退 `definitions()`）；当前用隔离 headless 分别对 **DSH 0.4.0-rc.1** 与 **DSH 0.3.0-rc.2** 验证 `md_article` 均注册成功：
 
-| 场景 | 结果 |
+| 宿主 | 结果 |
 |---|---|
-| 未装插件 | `tools=25 md_article=false` |
-| 装插件后 | `tools=26 md_article=true has_bash=true` |
+| DSH 0.4.0-rc.1 | `DEVPROBE tools=29 tool=md_article present=true` |
+| DSH 0.3.0-rc.2 | `DEVPROBE tools=30 tool=md_article present=true` |
 | 故意注入未知配置键 | `md_article=false`，退出码 1，并打印根因 |
 
 > 探针与临时 HOME 由脚本在结束时清理；手工验证同样必须删除。
@@ -304,16 +332,18 @@ diff -r ~/.dsh/profiles/web/node_modules/dsh-omni-article-markdown . \
 
 ### 5.4 端到端
 
-对真实站点跑：全文 / `max_tokens` 截断 / `save` 到新目录 / `save` 到指定文件 / `raw_html` / 错误目标（`ftp://`、不存在的文件）。
+对真实站点跑：全文 / `truncate_tokens` 截断 / 错误目标（`ftp://`、不存在的文件、非 HTML 扩展名）；本地 HTML 可先用临时文件离线验证（`mdcli parse <file>`），不依赖网络。
+
+配置页已在隔离 Web 宿主中验证：打开 **Plugins → Omni article → Settings**，页面预填 4 个默认值；空白 `command` 自动填入 `/Users/lei/.local/bin/mdcli` 并显示绿色对勾；受限 `HOME`/`PATH` 下默认探测失败显示红色叉号与手动安装提示；无效路径也显示叉号；保存自动填入的路径后，隔离 profile 的 `cordis.patch.yml` 只写入 `command` 一个键。此前也验证过把 `installTimeoutMs`（77777）、`timeoutMs`（54321）和 `noVerifySsl` 改掉后保存，页面显示“已保存，修改已生效”，只写入这三个改动键，插件未重载且输入框仍显示新值。没有改动真实 `~/.dsh`，也没有占用 3080 端口。
 
 ---
 
 ## 6. 已知限制
 
-- Web GUI 没有专属的调用卡片或设置面板，结果以 Markdown 文本呈现。
+- Web GUI 有插件详情页的设置页签，但没有专属的调用卡片；转换结果仍以 Markdown 文本呈现。
 - 用户原有的 `~/.agents/skills/omni-article-markdown/SKILL.md` 与工具描述功能重复；是否移除由用户决定，插件不再覆盖它。
 - `file:` 安装是**拷贝**而非软链：改完源码必须重新 `pnpm add` 才会同步到 profile；直接改源码后重启服务**不会**生效。
-- 自测沙箱验证的是“插件能被加载并注册工具”，**不覆盖** Web GUI 的渲染效果；UI 相关改动仍需交付后人工确认。
+- `pnpm run check` 只验证“插件能被加载并注册工具”；配置页由真实 React SSR 单测和隔离 Web 宿主验证覆盖，后续 UI 改动仍需重新做这两层验证。
 - 隔离沙箱需要一个可用的 `dsh` 可执行文件（默认取 `PATH`，其次 `~/Library/pnpm/dsh`），可通过 `DSH_BIN` 指定。
 
 ---

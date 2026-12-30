@@ -1,13 +1,19 @@
 /**
- * One `md_article` conversion: resolve the target, make sure mdcli exists,
+ * One `md_article` conversion: resolve the target, make sure mdcli is usable,
  * run it, retry once on transient failures, and project the canonical result.
+ *
+ * The target normalization mirrors the MCP server from the upstream project:
+ * trim the input, accept http(s) URLs or local `.html` / `.htm` / `.xhtml`
+ * files (plain or `file://` paths), and reject other targets. The plugin only
+ * adds DSH-specific path resolution against the session working directory.
  */
-import { mkdir, stat } from "node:fs/promises";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { extname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { supportsTruncate } from "./env.mjs";
 import { classifyFailure, shouldRetry } from "./errors.mjs";
-import { buildArgs, isTokenBudget, progressWarnings, runMdcli } from "./run.mjs";
+import { buildArgs, isTokenBudget, runMdcli } from "./run.mjs";
 
 /** Failure text that means mdcli needs a Playwright browser. */
 const BROWSER_HINT = /playwright|chromium|executable doesn't exist/i;
@@ -18,132 +24,99 @@ const REMOTE = /^https?:\/\//iu;
 /** Any other scheme is a mistake worth naming, never a relative file path. */
 const FOREIGN_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//iu;
 
+/** Local files accepted by the MCP server and this plugin. */
+const HTML_EXTENSIONS = new Set([".html", ".htm", ".xhtml"]);
+
 /**
- * @typedef {{ mode: 'parse' | 'read', target: string, save?: string,
- *   maxTokens?: unknown, noVerifySsl?: boolean, prettify?: boolean }} RunRequest
+ * @typedef {{ target: string, truncateTokens?: unknown, noVerifySsl?: boolean }} RunRequest
  * @typedef {import('./env.mjs').ProbeResult} ProbeResult
  */
 
 /**
  * Thin seam over the modules that touch the OS, so tests can substitute them.
  * @typedef {{ probe: () => Promise<ProbeResult>, invalidateProbe: () => void,
- *   install: (signal: AbortSignal | undefined) => Promise<{ ok: boolean, log: string[] }>,
  *   installBrowser: (bin: string, signal: AbortSignal | undefined) => Promise<{ ok: boolean, output: string }>,
  *   run: (options: Parameters<typeof runMdcli>[0]) => ReturnType<typeof runMdcli> }} Runtime
  */
 
 /**
- * @typedef {{ exec: { signal: AbortSignal, deferContext?: (message: unknown) => void },
+ * @typedef {{ exec: { signal: AbortSignal },
  *   cwd: string, runtime: Runtime,
- *   limits: { timeoutMs: number, allowInstall: boolean },
+ *   limits: { timeoutMs: number, noVerifySsl?: boolean },
  *   text: import('./tool.mjs').Strings }} ConvertContext
  */
 
 /**
- * Resolve the model-supplied target to an absolute local path.
- * @param {string} url - target as given.
- * @param {string} cwd - working directory for relative paths.
- * @param {(path: string) => string} notFound - wording for a missing file.
- * @param {(scheme: string) => string} [badScheme] - wording for a non-HTTP scheme.
- * @returns {Promise<string>} absolute path, or the untouched remote URL.
- * @throws {Error} when a local target does not exist as a file.
+ * Validate and resolve the tool's `url_or_path` argument.
+ * @param {unknown} urlOrPath - target as given by the model.
+ * @param {string} cwd - working directory for relative local paths.
+ * @param {import('./tool.mjs').Strings} text - localized wording.
+ * @returns {Promise<string>} the remote URL or the absolute local file path.
+ * @throws {Error} when the target is empty, the wrong type, or missing on disk.
  */
-export async function resolveTarget(url, cwd, notFound, badScheme) {
-    if (REMOTE.test(url)) return url;
-    const scheme = FOREIGN_SCHEME.exec(url);
-    if (scheme) throw new Error(badScheme ? badScheme(scheme[0]) : `Unsupported URL scheme: ${scheme[0]}`);
-    const absolute = isAbsolute(url) ? url : resolve(cwd, url);
+export async function resolveTarget(urlOrPath, cwd, text) {
+    const target = typeof urlOrPath === "string" ? urlOrPath.trim() : "";
+    if (target === "") throw new Error(text.invalidUrl);
+    if (REMOTE.test(target)) return target;
+
+    let local = target;
+    if (/^file:\/\//iu.test(target)) {
+        try {
+            local = fileURLToPath(target);
+        } catch {
+            throw new Error(text.invalidTargetType);
+        }
+    } else {
+        const scheme = FOREIGN_SCHEME.exec(target);
+        if (scheme) throw new Error(text.badScheme(scheme[0]));
+    }
+
+    if (!HTML_EXTENSIONS.has(extname(local).toLowerCase())) {
+        throw new Error(text.invalidTargetType);
+    }
+    const absolute = resolve(cwd, local);
     let info;
     try {
         info = await stat(absolute);
     } catch {
-        throw new Error(notFound(absolute));
+        throw new Error(text.targetNotFound(absolute));
     }
-    if (!info.isFile()) throw new Error(notFound(absolute));
-    return absolute;
-}
-
-/**
- * Resolve the `save` argument to a path mdcli can write.
- *
- * mdcli treats `--save PATH` as a directory only when the path already exists
- * as one; otherwise it writes PATH as the file name. So a missing directory
- * would silently become a file, and a "notes/article" style value would fail.
- * A supplied extension means "file" (create the parent); anything else is a
- * directory (create it), matching the documented `-s /path/to/dir` usage.
- * @param {string} save - model-supplied destination, relative or absolute.
- * @param {string} cwd - working directory for relative values.
- * @returns {Promise<string>} absolute directory or file path that exists.
- * @throws {Error} when the destination cannot be created.
- */
-export async function resolveSaveTarget(save, cwd) {
-    const absolute = isAbsolute(save) ? save : resolve(cwd, save);
-    // An extension means a file target, so only its parent must exist. Without
-    // one the value is a directory (an existing file of that name keeps working
-    // because mdcli's is_dir() check then falls through to the file branch).
-    const directory = extname(absolute) === "" ? absolute : dirname(absolute);
-    try {
-        await mkdir(directory, { recursive: true });
-    } catch (error) {
-        throw new Error(`cannot create save destination ${absolute}: ${error.message}`);
-    }
+    if (!info.isFile()) throw new Error(text.targetNotFound(absolute));
     return absolute;
 }
 
 /**
  * Project a successful attempt into the tool's canonical output value.
  * @param {Extract<import('./run.mjs').RunResult, { kind: 'ok' }>} result - successful attempt.
- * @param {{ mode: 'parse' | 'read', save?: string }} request - requested mode and destination.
- * @param {string[]} notes - warnings accumulated before the attempt.
  * @param {import('./tool.mjs').Strings} text - wording.
- * @returns {Record<string, unknown>} schema-conforming value.
+ * @returns {{ markdown: string }} schema-conforming value.
  * @throws {Error} when a successful run produced nothing usable.
  */
-export function projectResult(result, request, notes, text) {
-    const warnings = [...notes, ...progressWarnings(result.stderrLines)];
-    if (request.mode === "read") {
-        if (result.stdout.trim() === "") throw new Error(text.emptyOutput);
-        return { markdown: result.stdout, truncated: false, mode: "raw_html", warnings };
-    }
-    if (request.save) {
-        return {
-            markdown: "",
-            saved_path: result.savedPath ?? text.saveUnknown(request.save),
-            truncated: result.truncated,
-            mode: "saved",
-            warnings,
-        };
-    }
+export function projectResult(result, text) {
     if (result.stdout.trim() === "") throw new Error(text.emptyOutput);
-    return { markdown: result.stdout, truncated: result.truncated, mode: "markdown", warnings };
+    return { markdown: result.stdout };
 }
 
 /**
  * Convert one article.
- * @param {{ url: string, max_tokens?: number, save?: string, no_verify_ssl?: boolean,
- *   raw_html?: boolean, prettify?: boolean }} args - tool arguments.
+ * @param {{ url_or_path?: string, truncate_tokens?: number }} args - tool arguments.
  * @param {ConvertContext} context - runtime seam, working directory, limits, and wording.
- * @returns {Promise<Record<string, unknown>>} canonical tool output.
+ * @returns {Promise<{ markdown: string }>} canonical tool output.
  * @throws {Error} with model-actionable guidance on failure.
  */
 export async function convertArticle(args, context) {
     const { exec, cwd, runtime, limits, text } = context;
-    const url = typeof args.url === "string" ? args.url.trim() : "";
-    if (!url) throw new Error(text.invalidUrl);
-
-    const mode = args.raw_html === true ? "read" : "parse";
-    /** @type {string[]} */
-    const notes = [];
-    if (mode === "read" && isTokenBudget(args.max_tokens)) notes.push(text.truncateIgnored);
+    const raw = typeof args?.url_or_path === "string" ? args.url_or_path.trim() : "";
+    if (raw === "") throw new Error(text.invalidUrl);
+    if (args.truncate_tokens !== undefined && !isTokenBudget(args.truncate_tokens)) {
+        throw new Error(text.invalidTruncate);
+    }
 
     /** @type {RunRequest} */
     const request = {
-        mode,
-        target: await resolveTarget(url, cwd, text.targetNotFound, text.badScheme),
-        save: typeof args.save === "string" && args.save !== "" ? await resolveSaveTarget(args.save, cwd) : undefined,
-        maxTokens: mode === "parse" ? args.max_tokens : undefined,
-        noVerifySsl: args.no_verify_ssl === true,
-        prettify: args.prettify === true,
+        target: await resolveTarget(raw, cwd, text),
+        truncateTokens: args.truncate_tokens,
+        noVerifySsl: limits.noVerifySsl === true,
     };
 
     const attempt = () => runAttempt(request, { exec, cwd, runtime, limits, text });
@@ -156,14 +129,11 @@ export async function convertArticle(args, context) {
         const install = await runtime.installBrowser(info.bin, exec.signal);
         if (install.ok && !exec.signal.aborted) {
             result = await attempt();
-            if (result.kind === "ok") notes.push(text.browserFixed);
         }
     }
 
-    const finish = (outcome) => projectResult(outcome, request, notes, text);
-
     if (result.kind === "aborted") throw new DOMException("md_article aborted", "AbortError");
-    if (result.kind === "ok") return finish(result);
+    if (result.kind === "ok") return projectResult(result, text);
 
     const failure =
         result.kind === "timeout" ? classifyFailure("", { kind: "timeout" }) : classifyFailure(result.message);
@@ -171,7 +141,7 @@ export async function convertArticle(args, context) {
 
     const retried = await attempt();
     if (retried.kind === "aborted") throw new DOMException("md_article aborted", "AbortError");
-    if (retried.kind === "ok") return finish(retried);
+    if (retried.kind === "ok") return projectResult(retried, text);
     throw new Error(text.retryFailed(failure.message, describe(retried)));
 }
 
@@ -187,28 +157,16 @@ function describe(result) {
 }
 
 /**
- * Ensure mdcli is installed and the requested options are supported.
+ * Ensure mdcli is available and the requested options are supported.
  * @param {RunRequest} request - normalized request.
- * @param {ConvertContext} context - runtime seam, limits, and wording.
+ * @param {ConvertContext} context - runtime seam and wording.
  * @returns {Promise<ProbeResult>} the usable probe result.
- * @throws {Error} when mdcli is missing, uninstallable, or too old.
+ * @throws {Error} when mdcli is missing or too old.
  */
-async function ensureTool(request, { exec, runtime, limits, text }) {
-    let info = await runtime.probe();
-    if (!info.installed) {
-        if (!limits.allowInstall) throw new Error(text.notInstalled);
-        exec.deferContext?.({
-            role: "user",
-            source: { kind: "omni-article-markdown", form: "notice" },
-            content: [{ type: "text", text: text.installRunning }],
-        });
-        const outcome = await runtime.install(exec.signal);
-        if (!outcome.ok) throw new Error(`${text.installFailed}${outcome.log.join(" | ")}`);
-        runtime.invalidateProbe();
-        info = await runtime.probe();
-        if (!info.installed) throw new Error(text.notInstalled);
-    }
-    if (request.mode === "parse" && isTokenBudget(request.maxTokens) && !supportsTruncate(info)) {
+async function ensureTool(request, { runtime, text }) {
+    const info = await runtime.probe();
+    if (!info.installed) throw new Error(text.notInstalled);
+    if (request.truncateTokens !== undefined && !supportsTruncate(info)) {
         throw new Error(text.oldVersion(info.version ?? "unknown"));
     }
     return info;

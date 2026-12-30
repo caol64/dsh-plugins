@@ -1,5 +1,5 @@
 /**
- * Invoke one `mdcli` command and classify its outcome.
+ * Invoke one `mdcli parse` command and classify its outcome.
  *
  * Arguments are passed as an array (never through a shell). The child is
  * cancelled with the tool's abort signal and bounded by a per-attempt timeout;
@@ -8,12 +8,6 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 
-/** Marker mdcli appends when `--truncate` shortened the document. */
-export const TRUNCATE_MARK = "…[truncated]";
-
-/** stderr line mdcli prints after a successful `-s` save. */
-const SAVED_PREFIX = "Article saved to:";
-
 /** How long a SIGTERM'd child gets before SIGKILL. */
 const KILL_GRACE_MS = 2_000;
 
@@ -21,11 +15,9 @@ const KILL_GRACE_MS = 2_000;
 const STDERR_KEEP_CHARS = 8_000;
 
 /**
- * @typedef {{ mode: 'parse' | 'read', target: unknown, save: unknown,
- *   maxTokens: unknown, noVerifySsl: unknown, prettify: unknown }} RunRequest
+ * @typedef {{ target: string, truncateTokens?: unknown, noVerifySsl?: boolean }} RunRequest
  *
- * @typedef {{ kind: 'ok', stdout: string, stderrLines: string[], savedPath: string | null,
- *   truncated: boolean, argv: string[] }
+ * @typedef {{ kind: 'ok', stdout: string, stderrLines: string[], argv: string[] }
  * | { kind: 'timeout', argv: string[], stderrLines: string[] }
  * | { kind: 'aborted', argv: string[], stderrLines: string[] }
  * | { kind: 'error', exitCode: number | null, signal: string | null, message: string,
@@ -48,54 +40,16 @@ export function isTokenBudget(value) {
  * @returns {string[]} argument vector excluding the executable itself.
  */
 export function buildArgs(request) {
-    const input = String(request.target);
-    /** @type {string[]} */
-    const args = request.mode === "read" ? ["read", input] : ["parse", input];
-
+    const args = ["parse", String(request.target)];
     // `--truncate` is only forwarded when explicitly requested: its bare form
-    // would silently apply mdcli's 800-token default.
-    if (request.mode === "parse" && isTokenBudget(request.maxTokens)) {
-        args.push("--truncate", String(request.maxTokens));
-    }
-    if (request.mode === "parse" && typeof request.save === "string" && request.save !== "") {
-        args.push("--save", request.save);
-    }
-    if (request.mode === "read" && request.prettify === true) {
-        args.push("--prettify");
+    // would silently apply mdcli's default budget.
+    if (isTokenBudget(request.truncateTokens)) {
+        args.push("--truncate", String(request.truncateTokens));
     }
     if (request.noVerifySsl === true) {
         args.push("--no-verify-ssl");
     }
     return args;
-}
-
-/**
- * Read the last complete `Article saved to:` line from mdcli's stderr.
- * @param {string[]} lines - captured stderr lines in order.
- * @returns {string | null} the absolute saved path, or null when absent.
- */
-export function extractSavedPath(lines) {
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-        const text = lines[i].trim();
-        if (text.startsWith(SAVED_PREFIX)) {
-            const path = text.slice(SAVED_PREFIX.length).trim();
-            if (path) return path;
-        }
-    }
-    return null;
-}
-
-/**
- * Keep only the trailing stderr lines worth showing as progress notes.
- * @param {string[]} lines - captured stderr lines in order.
- * @param {number} [limit] - how many trailing lines to retain.
- * @returns {string[]} filtered warnings.
- */
-export function progressWarnings(lines, limit = 3) {
-    return lines
-        .map((line) => line.trim())
-        .filter((line) => line !== "" && !line.startsWith(SAVED_PREFIX) && !line.startsWith("Error:"))
-        .slice(-limit);
 }
 
 /**
@@ -228,14 +182,7 @@ export function runMdcli({ bin, args, cwd, timeoutMs, signal }) {
                 return;
             }
             if (code === 0) {
-                finish({
-                    kind: "ok",
-                    stdout,
-                    stderrLines: lines,
-                    savedPath: extractSavedPath(lines),
-                    truncated: stdout.trimEnd().endsWith(TRUNCATE_MARK),
-                    argv: args,
-                });
+                finish({ kind: "ok", stdout, stderrLines: lines, argv: args });
                 return;
             }
             finish({

@@ -1,19 +1,11 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { test } from "node:test";
 
-import {
-    buildArgs,
-    errorMessage,
-    extractSavedPath,
-    isTokenBudget,
-    progressWarnings,
-    runMdcli,
-    TRUNCATE_MARK,
-} from "../src/run.mjs";
+import { buildArgs, errorMessage, isTokenBudget, runMdcli } from "../src/run.mjs";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-mdcli.mjs", import.meta.url));
 
@@ -35,25 +27,21 @@ async function run(dir, { args = ["parse", "https://example.com"], env = {}, tim
 }
 
 test("buildArgs omits --truncate unless a budget is a positive integer", () => {
-    assert.deepEqual(buildArgs({ mode: "parse", target: "u" }), ["parse", "u"]);
-    assert.deepEqual(buildArgs({ mode: "parse", target: "u", maxTokens: 0 }), ["parse", "u"]);
-    assert.deepEqual(buildArgs({ mode: "parse", target: "u", maxTokens: "300" }), ["parse", "u"]);
-    assert.deepEqual(buildArgs({ mode: "parse", target: "u", maxTokens: 300 }), ["parse", "u", "--truncate", "300"]);
-    assert.deepEqual(buildArgs({ mode: "parse", target: "u", maxTokens: 800 }), ["parse", "u", "--truncate", "800"]);
+    assert.deepEqual(buildArgs({ target: "u" }), ["parse", "u"]);
+    assert.deepEqual(buildArgs({ target: "u", truncateTokens: 0 }), ["parse", "u"]);
+    assert.deepEqual(buildArgs({ target: "u", truncateTokens: "300" }), ["parse", "u"]);
+    assert.deepEqual(buildArgs({ target: "u", truncateTokens: 300 }), ["parse", "u", "--truncate", "300"]);
+    assert.deepEqual(buildArgs({ target: "u", truncateTokens: 800 }), ["parse", "u", "--truncate", "800"]);
 });
 
-test("buildArgs maps save, SSL, raw_html and prettify", () => {
-    assert.deepEqual(buildArgs({ mode: "parse", target: "u", save: "/out", noVerifySsl: true }), [
+test("buildArgs maps the server-level noVerifySsl option", () => {
+    assert.deepEqual(buildArgs({ target: "u", noVerifySsl: true }), ["parse", "u", "--no-verify-ssl"]);
+    assert.deepEqual(buildArgs({ target: "u", truncateTokens: 300, noVerifySsl: true }), [
         "parse",
         "u",
-        "--save",
-        "/out",
+        "--truncate",
+        "300",
         "--no-verify-ssl",
-    ]);
-    assert.deepEqual(buildArgs({ mode: "read", target: "u", prettify: true, maxTokens: 300, save: "/out" }), [
-        "read",
-        "u",
-        "--prettify",
     ]);
 });
 
@@ -65,21 +53,6 @@ test("isTokenBudget rejects zero, floats, and non-numbers", () => {
     assert.equal(isTokenBudget(undefined), false);
 });
 
-test("extractSavedPath reads the last mdcli save line", () => {
-    assert.equal(extractSavedPath(["Rendering", "Article saved to: /tmp/a.md"]), "/tmp/a.md");
-    assert.equal(extractSavedPath(["Article saved to: /tmp/a.md", "Article saved to: /tmp/b.md"]), "/tmp/b.md");
-    assert.equal(extractSavedPath(["nothing here"]), null);
-});
-
-test("progressWarnings keeps only trailing progress lines", () => {
-    assert.deepEqual(progressWarnings(["noise 1", "noise 2", "noise 3", "Article saved to: /x", "Error: nope"]), [
-        "noise 1",
-        "noise 2",
-        "noise 3",
-    ]);
-    assert.deepEqual(progressWarnings([], 3), []);
-});
-
 test("errorMessage prefers the last Error: line", () => {
     assert.equal(
         errorMessage("Traceback\nValueError\nError: Failed to extract article content.\n", 1),
@@ -88,28 +61,15 @@ test("errorMessage prefers the last Error: line", () => {
     assert.equal(errorMessage("", 3), "mdcli exited with code 3 and no error message");
 });
 
-test("runMdcli returns Markdown and detects the truncate marker", async () => {
+test("runMdcli returns Markdown and the truncated Markdown unchanged", async () => {
     const dir = await mkdtemp(join(tmpdir(), "omni-run-"));
     const plain = await run(dir);
     assert.equal(plain.kind, "ok");
     assert.match(plain.stdout, /^# Title/u);
-    assert.equal(plain.truncated, false);
 
     const truncated = await run(dir, { args: ["parse", "https://example.com", "--truncate", "300"] });
     assert.equal(truncated.kind, "ok");
-    assert.equal(truncated.truncated, true);
-    assert.ok(truncated.stdout.trimEnd().endsWith(TRUNCATE_MARK));
-});
-
-test("runMdcli reports the saved path from stderr", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "omni-run-"));
-    const result = await run(dir, {
-        args: ["parse", "https://example.com", "--save", dir],
-        env: { FAKE_MDCLI_MODE: "save" },
-    });
-    assert.equal(result.kind, "ok");
-    assert.equal(result.stdout, "");
-    assert.equal(result.savedPath, `${dir}/article-file.md`);
+    assert.ok(truncated.stdout.trimEnd().endsWith("…[truncated]"));
 });
 
 test("runMdcli classifies a failure with its exit code", async () => {
