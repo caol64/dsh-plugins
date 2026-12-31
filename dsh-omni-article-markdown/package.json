@@ -1,5 +1,5 @@
 {
-  "name": "dsh-omni-article-markdown",
+  "name": "@yz-tech/dsh-omni-article-markdown",
   "version": "0.5.0",
   "description": "DeepSeek Harness plugin exposing the 墨探/mdcli article-to-Markdown converter as a native md_article tool.",
   "type": "module",
@@ -38,6 +38,10 @@
     "article"
   ],
   "license": "MIT",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/caol64/dsh-plugins.git",

@@ -1,19 +1,25 @@
-# dsh-omni-article-markdown
+# @yz-tech/dsh-omni-article-markdown
 
 将网页文章或本地 HTML 转成 Markdown 的 DSH 插件，提供唯一工具 `md_article`。插件调用本机的 [墨探 `mdcli`](https://github.com/caol64/omni-article-markdown)，不启动常驻 MCP 进程。
 
 ## 安装与卸载
 
-安装 GitHub 子目录（应用名同时是 profile 名；Web GUI 使用 `web`）：
+推荐从 npm 安装：
+
+```bash
+dsh plugin --profile web add "@yz-tech/dsh-omni-article-markdown"
+```
+
+也可安装 GitHub 子目录（应用名同时是 profile 名；Web GUI 使用 `web`）：
 
 ```bash
 dsh plugin --profile web add "github:caol64/dsh-plugins#path:/dsh-omni-article-markdown"
 ```
 
-或安装指定版本 Release：
+或从 [Releases](https://github.com/caol64/dsh-plugins/releases) 安装指定版本。找到 `dsh-omni-article-markdown-v` 开头的标签，将下面两处 `<version>` 替换为同一版本号（不含 `v`）：
 
 ```bash
-dsh plugin --profile web add "https://github.com/caol64/dsh-plugins/releases/download/v<version>/dsh-omni-article-markdown-<version>.tgz"
+dsh plugin --profile web add "https://github.com/caol64/dsh-plugins/releases/download/dsh-omni-article-markdown-v<version>/yz-tech-dsh-omni-article-markdown-<version>.tgz"
 ```
 
 也可安装本地目录：
@@ -22,10 +28,18 @@ dsh plugin --profile web add "https://github.com/caol64/dsh-plugins/releases/dow
 dsh plugin --profile web add "/path/to/dsh-omni-article-markdown"
 ```
 
-安装后重启宿主；运行中的 DSH 不会自动加载新版本。Git 安装更新时重新执行 `add`。如 pnpm 复用了旧副本，可删除该 profile 中的 `node_modules/dsh-omni-article-markdown` 后重装。
+安装后重启宿主；运行中的 DSH 不会自动加载新版本。Git 安装更新时重新执行 `add`。如 pnpm 复用了旧副本，可删除该 profile 中的 `node_modules/@yz-tech/dsh-omni-article-markdown` 后重装。
+
+如果之前安装过旧包名 `dsh-omni-article-markdown`，请先移除旧包，避免同时加载两个提供相同工具的插件：
 
 ```bash
 dsh plugin --profile web remove dsh-omni-article-markdown
+```
+
+卸载当前安装的包：
+
+```bash
+dsh plugin --profile web remove "@yz-tech/dsh-omni-article-markdown"
 ```
 
 要求 Node.js `>=22.19.0`，DSH `0.3.0` 或 `0.4.0` 系列。**还需单独安装 mdcli**；插件不会安装或升级它：

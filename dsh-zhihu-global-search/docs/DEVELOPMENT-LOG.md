@@ -667,3 +667,7 @@ rm -rf ~/.dsh/profiles/web/node_modules/dsh-zhihu-global-search
 dsh plugin --profile web add "$HOME/work/projects/dsh-plugins/dsh-zhihu-global-search"
 # 重启宿主后在 设置 → 知乎全网搜索 填写 Access Secret
 ```
+
+## 8. 独立发布（2026-12-31）
+
+新增 **Release · Zhihu Global Search** 入口和 `dsh-zhihu-global-search-v<版本>` 标签。README 补充指定版本 `.tgz` 安装方式，保留源码和本地安装；与 GitHub App 版本号相同时也分别发布。操作见[发布手册](../../RELEASING.md)。

@@ -16,10 +16,10 @@ dsh plugin --profile web add "github:caol64/dsh-plugins#path:/dsh-github-app"
 dsh plugin --profile web add "/path/to/dsh-github-app"
 ```
 
-也可安装指定 Release 包：
+也可从 [Releases](https://github.com/caol64/dsh-plugins/releases) 安装指定版本。找到 `dsh-github-app-v` 开头的标签，将下面两处 `<version>` 替换为同一版本号（不含 `v`）：
 
 ```bash
-dsh plugin --profile web add "https://github.com/caol64/dsh-plugins/releases/download/v<version>/dsh-github-app-<version>.tgz"
+dsh plugin --profile web add "https://github.com/caol64/dsh-plugins/releases/download/dsh-github-app-v<version>/dsh-github-app-<version>.tgz"
 ```
 
 安装或更新后重启 DSH；运行中的宿主不会自动加载新代码。更新 Git 安装重新执行 `add` 即可。若 pnpm 因版本未变复用了旧拷贝，删除对应 profile 中的 `node_modules/dsh-github-app` 后重装。

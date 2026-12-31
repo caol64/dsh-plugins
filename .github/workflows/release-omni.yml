@@ -1,0 +1,25 @@
+name: Release · Omni Article Markdown
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview only (uncheck to publish from main)
+        type: boolean
+        required: true
+        default: true
+  push:
+    tags: ['dsh-omni-article-markdown-v*']
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    uses: ./.github/workflows/_release.yml
+    with:
+      plugin: dsh-omni-article-markdown
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      publish_npm: true

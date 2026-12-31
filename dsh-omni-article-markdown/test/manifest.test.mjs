@@ -6,6 +6,13 @@ const root = new URL("../", import.meta.url);
 const manifest = JSON.parse(await readFile(new URL("package.json", root), "utf8"));
 const patch = await readFile(new URL("cordis.patch.yml", root), "utf8");
 
+test("the package and bundle use the scoped npm identity", () => {
+    assert.equal(manifest.name, "@yz-tech/dsh-omni-article-markdown");
+    assert.equal(manifest.publishConfig?.registry, "https://registry.npmjs.org/");
+    assert.equal(manifest.publishConfig?.access, "public");
+    assert.ok(patch.includes('name: "@yz-tech/dsh-omni-article-markdown"'), "the scoped package must resolve its bundle row");
+});
+
 /**
  * Mirror of dsh's `unmetRequirements` (app-boot): an own `engines.dsh` range
  * decides alone; otherwise every `@deepseek-ai/dsh*` peer must match. Plain
@@ -38,7 +45,8 @@ test("the bundle points at an existing patch file and a loadable entry", () => {
 test("the patch registers exactly one row named after the package", () => {
     const rows = [...patch.matchAll(/^\s*- id: (\S+)$/gmu)].map((m) => m[1]);
     assert.deepEqual(rows, ["omni-article-markdown"]);
-    assert.ok(patch.includes(`name: ${manifest.name}`), "row must load this package");
+    const names = [...patch.matchAll(/^\s+name:\s+['"]?([^'"\s]+)['"]?\s*$/gmu)].map((m) => m[1]);
+    assert.deepEqual(names, [manifest.name], "row must load this package");
     // The README documents overriding config per key; restating it here would
     // couple the bundle to machine-specific paths.
     assert.ok(!/^\s+command: /mu.test(patch), "the bundle must not pin a machine-specific mdcli path");

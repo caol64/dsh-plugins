@@ -1,7 +1,7 @@
 # 开发复盘：把 omni-article-markdown skill 做成 DSH 插件
 
 > 记录时间：2026-11-18；2026-12-30 按上游 MCP Server 接口重构，并新增插件详情页配置页（随后迁移到 native Config 表单；再移除 mdcli 自动安装，改为配置页自动探测）
-> 插件版本：0.5.0（`dsh-omni-article-markdown`）
+> 插件版本：0.5.0（`@yz-tech/dsh-omni-article-markdown`）
 > 运行环境：DSH 0.3.0 / 0.4.0-rc.1 · Node 24.14.1 · pnpm 10.33.0 · mdcli 0.2.4+
 
 ---
@@ -219,7 +219,7 @@ omni-article-markdown (dsh-omni-article-markdown)
 - 仓库内所有文档只使用四种合法 spec：npm 包名、Release `.tgz` URL、本地路径（`./x`、`file:$HOME/x`）、`github:<owner>/<repo>#path:/<subdir>`。
 - 已实测：`github:caol64/dsh-plugins#path:/dsh-omni-article-markdown` 解析正确；不带 `#path:` 时报的是“仓库不存在”。
 - 由于一仓库多插件、根目录无 `package.json`，`github:owner/repo`（整仓）不可用；且即便补成 pnpm workspace，git 安装时 workspace 子包的 peer/engines 也不会被装上，版本门禁会“看起来通过”。
-- 分发因此改为两条腿：npm（发布时显式 `--registry https://registry.npmjs.org`，本机默认是 npmmirror 镜像，不能发布）+ `.github/workflows/release.yml` 把 `pnpm pack` 产物挂到 Release。
+- 当时的分发方式：npm（发布时显式 `--registry https://registry.npmjs.org`，本机默认是 npmmirror 镜像，不能发布）+ 旧版 `.github/workflows/release.yml` 把 `pnpm pack` 产物挂到 Release。现行独立发布流程见 §8。
 
 **另一处同类误判**：`dsh plugin add ./相对路径` 是否可用，取决于调用时的 cwd——`anchorPathSpec` 在 launcher 里完成解析，profile 目录执行 pnpm 时已经是绝对路径。自测时必须**从仓库外**（例如 `/`）执行，才能复现用户真实操作。
 
@@ -360,3 +360,14 @@ diff -r ~/.dsh/profiles/web/node_modules/dsh-omni-article-markdown . \
 
 **结论：本次开发没有向全局 npm 仓库写入任何依赖或环境，无需清理。**
 唯一需要纠正的是文档里误用的 `npm test`，已改为 `pnpm test`。请**不要**为了“清理”而删除 `~/.npm`——那是用户长期积累的缓存。
+
+## 8. 独立发布（2026-12-31）
+
+通过 **Release · Omni Article Markdown** 或 `dsh-omni-article-markdown-v<版本>` 发布。README 的新下载地址使用插件专属标签；旧 `v0.1.0` 标签保持原样。共享打包流程与重试规则见[发布手册](../../RELEASING.md)。
+
+## 9. 迁移到 scoped npm 包（2026-12-31）
+
+- 包名改为 `@yz-tech/dsh-omni-article-markdown`；仓库目录仍为 `dsh-omni-article-markdown`。
+- bundle patch 的 `name`、Client 注册 id 和 `plugins.bundle.config` key 同步改为新包名；配置行 id `omni-article-markdown`、locale namespace 和只读探测路由保持不变，避免现有配置和页面行为回归。
+- Release Tag 继续使用目录名 `dsh-omni-article-markdown-v<版本>`；scoped 包的实际 tarball 文件名为 `yz-tech-dsh-omni-article-markdown-<版本>.tgz`。`release-omni.yml` 通过 `_release.yml` 的 `publish_npm` 任务使用 GitHub Actions OIDC Trusted Publishing 发布 npm 包；调用方和 npm job 都授予 `id-token: write`，不保存 npm token。由于 npm 只能为已存在的包配置 Trusted Publisher，首次发布需要先完成一次存在性引导，再在 npm 包设置中绑定 `release-omni.yml`。
+- README 增加 scoped 包名安装、旧包名卸载和 npm/GitHub Release 安装说明；`.github/workflows/ci.yml` 与发布校验脚本接受 `@scope/<目录名>` 形式的包名。

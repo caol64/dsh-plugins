@@ -1,5 +1,5 @@
 /**
- * dsh-omni-article-markdown — expose the 墨探 (mdcli) article-to-Markdown
+ * @yz-tech/dsh-omni-article-markdown — expose the 墨探 (mdcli) article-to-Markdown
  * converter as a native DeepSeek Harness tool.
  *
  * It mirrors the upstream MCP server's single `md_article(url_or_path,
@@ -10,7 +10,7 @@
  * Playwright Chromium only when mdcli reports the browser is missing. It
  * registers no skill.
  *
- * @module dsh-omni-article-markdown
+ * @module @yz-tech/dsh-omni-article-markdown
  */
 import { convertArticle } from "./src/convert.mjs";
 import { Config, DEFAULTS } from "./src/config.mjs";
@@ -19,7 +19,7 @@ import { createProbeCache, probeMdcli } from "./src/env.mjs";
 import { installBrowser } from "./src/setup.mjs";
 import { DESCRIPTION, OUTPUT_SCHEMA, PARAMETERS, shortLabel, stringsFor } from "./src/tool.mjs";
 
-/** Stable Cordis plugin name. */
+/** Stable Cordis plugin row name; the npm package name is scoped. */
 export const name = "omni-article-markdown";
 
 /**

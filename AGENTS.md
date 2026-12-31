@@ -58,6 +58,7 @@ DSH_HOME=<repo>/.dev/home dsh --profile <app> --patch ./probe.patch.yml "noop"
 
 - 新插件提供自己的 `AGENTS.md`、共享自测薄壳，并在下方索引登记；通用规则不要复制到项目文档。
 - 必须提交插件目录的 `pnpm-lock.yaml`：release workflow 使用它配置 pnpm 缓存并执行 `pnpm install --frozen-lockfile`。
+- 新插件目录名以 `dsh-` 开头；包名可以等于目录名，也可以是 `@scope/<目录名>`。在 `.github/workflows/` 增加独立入口，复用 `_release.yml`。以插件 `package.json` 为版本来源；为兼容含 `/` 的 scoped 包名，Tag 和 GitHub Release 标识始终使用目录名 `<目录名>-v<版本>`。需要发布 npm 时显式启用 `publish_npm`，使用 GitHub Actions OIDC Trusted Publishing（`id-token: write`），不要保存 npm token；首次新包需先完成 npm 存在性引导并配置 Trusted Publisher。按[发布手册](RELEASING.md)预演；未经明确授权不推送 Tag、不正式发布。已发布版本禁止覆盖。
 - 改动后跑该插件完整自测。配置键、版本门禁或对外行为变化时，同步更新 README 与开发记录。
 - 用户 profile 安装需要明确授权；安装后提醒用户重启正在运行的宿主。
 
@@ -68,4 +69,4 @@ DSH_HOME=<repo>/.dev/home dsh --profile <app> --patch ./probe.patch.yml "noop"
 | `dsh-omni-article-markdown/` | 将 `mdcli` 封装为 `md_article`，含插件详情页配置 | [`AGENTS.md`](dsh-omni-article-markdown/AGENTS.md) |
 | `dsh-zhihu-global-search/` | 知乎全网搜索工具及插件详情页配置 | [`AGENTS.md`](dsh-zhihu-global-search/AGENTS.md) |
 | `dsh-github-app/` | GitHub App 安装令牌管理及 `github_app_exec` | [`AGENTS.md`](dsh-github-app/AGENTS.md) |
-| `scripts/` | 跨插件共享自测脚本 | — |
+| `scripts/` | 共享自测、CI 范围选择与发布脚本 | [发布手册](RELEASING.md) |

@@ -1,5 +1,5 @@
 /**
- * Browser half of dsh-omni-article-markdown: the configuration page shown on
+ * Browser half of @yz-tech/dsh-omni-article-markdown: the configuration page shown on
  * the plugin's own detail page under Settings.
  *
  * The fields are declared as volatile Config on the Host, so DSH's settings
@@ -13,7 +13,7 @@
  * (`slots`, `locale`, `configForms`).
  */
 window.__ModuleLoader__.load({
-    id: "dsh-omni-article-markdown",
+    id: "@yz-tech/dsh-omni-article-markdown",
     factory(require) {
         const React = require("react");
         const h = (...args) => React.createElement(...args);
@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
 
         const NS = "omni-article-markdown";
         /** Must equal package.json `name`: the plugin manager keys the bundle page by it. */
-        const PACKAGE_NAME = "dsh-omni-article-markdown";
+        const PACKAGE_NAME = "@yz-tech/dsh-omni-article-markdown";
         /** The profile row id, also the Host settings namespace. */
         const ENTRY_ID = "omni-article-markdown";
         /** The Host route that reports whether mdcli is executable. */

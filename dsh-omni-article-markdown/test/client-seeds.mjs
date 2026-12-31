@@ -3,7 +3,7 @@
  * Anything else throws `missed the module table` in the browser and can break
  * an `immediately: true` client entry during web boot.
  *
- * @module dsh-omni-article-markdown/test/client-seeds
+ * @module @yz-tech/dsh-omni-article-markdown/test/client-seeds
  */
 
 /** Platform seed module names for the targeted DSH release (0.4.x). */

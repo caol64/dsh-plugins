@@ -14,6 +14,12 @@ description: "DeepSeek Harness plugin exposing Zhihu Open Platform global search
 dsh plugin --profile web add "github:caol64/dsh-plugins#path:/dsh-zhihu-global-search"
 ```
 
+或从 [Releases](https://github.com/caol64/dsh-plugins/releases) 安装指定版本。找到 `dsh-zhihu-global-search-v` 开头的标签，将下面两处 `<version>` 替换为同一版本号（不含 `v`）：
+
+```bash
+dsh plugin --profile web add "https://github.com/caol64/dsh-plugins/releases/download/dsh-zhihu-global-search-v<version>/dsh-zhihu-global-search-<version>.tgz"
+```
+
 也可安装本地目录：
 
 ```bash

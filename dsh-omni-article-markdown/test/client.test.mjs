@@ -7,6 +7,7 @@ import { capturedRegistration, PLATFORM_SEEDS, requiredModules, seedRequire } fr
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SOURCE = readFileSync(path.join(ROOT, "client.js"), "utf8");
+const MANIFEST = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));
 
 function localeStub(id) {
     return {
@@ -51,7 +52,8 @@ test("the page probes mdcli through the read-only Host detection route", () => {
 
 test("the factory registers one plugins.bundle.config through the client context", () => {
     const registration = capturedRegistration(SOURCE);
-    assert.equal(registration.id, "dsh-omni-article-markdown");
+    assert.equal(registration.id, "@yz-tech/dsh-omni-article-markdown");
+    assert.equal(registration.id, MANIFEST.name, "the client registration id must equal the package name");
     assert.equal(typeof registration.factory, "function");
     const instance = registration.factory(seedRequire(PLATFORM_SEEDS));
     assert.deepEqual(instance.inject, ["slots", "locale", "configForms"]);
@@ -114,7 +116,7 @@ test("the factory registers one plugins.bundle.config through the client context
 
     assert.equal(registered.length, 1);
     assert.equal(registered[0].options.name, "plugins.bundle.config");
-    assert.equal(registered[0].options.key, "dsh-omni-article-markdown");
+    assert.equal(registered[0].options.key, "@yz-tech/dsh-omni-article-markdown");
     assert.equal("id" in registered[0].options, false);
     assert.equal("label" in registered[0].options, false);
     assert.deepEqual(injectedSlots, ["plugins.bundle.config"]);
@@ -175,7 +177,7 @@ test("the page waits for the settings namespace and the plugin detail slot", () 
     pendingSlots[0].callback();
     assert.equal(registered.length, 1);
     assert.equal(registered[0].options.name, "plugins.bundle.config");
-    assert.equal(registered[0].options.key, "dsh-omni-article-markdown");
+    assert.equal(registered[0].options.key, "@yz-tech/dsh-omni-article-markdown");
 });
 
 test("the registered entry returns an element tree rather than a function", () => {

@@ -1,4 +1,4 @@
-# Bundle patch layer for dsh-omni-article-markdown.
+# Bundle patch layer for @yz-tech/dsh-omni-article-markdown.
 #
 # The row loads this package's main entry (a plain Cordis plugin) into the host:
 # it registers the `md_article` native tool. The plugin ships no skill; the
@@ -21,4 +21,4 @@
 # plugin never installs mdcli; it only installs Playwright Chromium on demand.
 - insert:
     - id: omni-article-markdown
-      name: dsh-omni-article-markdown
+      name: "@yz-tech/dsh-omni-article-markdown"

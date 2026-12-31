@@ -1,4 +1,4 @@
-# AGENTS.md — dsh-omni-article-markdown
+# AGENTS.md — @yz-tech/dsh-omni-article-markdown
 
 仅记录本插件的开发约束；通用规则见 [`../AGENTS.md`](../AGENTS.md)。
 
@@ -8,6 +8,7 @@
 - `client.js` 提供插件详情页配置；`src/detect-route.mjs` 只读探测 mdcli。
 - `pnpm test`：离线 fixture 测试；`pnpm run check`：隔离 headless 宿主验证激活及 `md_article` 注册。
 - `check:installed`、`dev:boot`、`dev:dump`、`clean` 委托根目录共享脚本；不要复制自测实现。工具名变更同步 `package.json` 的 `dsh.tools`。
+- 包名是 `@yz-tech/dsh-omni-article-markdown`；目录名仍为发布 Tag 和仓库路径 `dsh-omni-article-markdown`。bundle patch 的 `name` 与 Client 注册 id、`plugins.bundle.config` key 必须随包名保持一致；配置行 id、locale namespace 和探测路由保持稳定。
 
 ## 必须保持的行为
 

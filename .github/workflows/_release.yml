@@ -1,0 +1,117 @@
+name: Build and publish one plugin
+
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        required: true
+        type: string
+      dry_run:
+        required: true
+        type: boolean
+      publish_npm:
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ inputs.plugin }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PLUGIN: ${{ inputs.plugin }}
+  PUBLISH_NPM: ${{ inputs.publish_npm }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ${{ inputs.plugin }}/pnpm-lock.yaml
+      - name: Validate source and preview release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs preview
+      - name: Install, test and pack only this plugin
+        working-directory: ${{ inputs.plugin }}
+        env:
+          DSH_HOME: ${{ runner.temp }}/dsh-home
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm pack --pack-destination "$RUNNER_TEMP/dist"
+      - name: Verify package contents
+        run: node scripts/release/release.mjs verify
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: ${{ inputs.plugin }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dist/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/dist
+      - name: Publish the verified artifact without rebuilding
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs publish
+
+  npm:
+    needs: build
+    if: ${{ !inputs.dry_run && inputs.publish_npm }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          # pnpm 10 does not implement npm OIDC; 11.28.6 includes the
+          # registry-audience check fix for trusted publishing.
+          version: 11.28.6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Publish to npm
+        working-directory: ${{ inputs.plugin }}
+        run: |
+          set -euo pipefail
+          pnpm publish --access public --no-git-checks --registry https://registry.npmjs.org/ --provenance
