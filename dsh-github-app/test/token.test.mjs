@@ -142,7 +142,11 @@ test("requestInstallationToken maps HTTP, network, timeout and malformed respons
                 timeoutMs: 10,
                 fetchImpl: async (_url, options) =>
                     new Promise((_resolve, reject) => {
-                        options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+                        const timer = setTimeout(() => reject(new Error("timeout signal did not fire")), 1_000);
+                        options.signal.addEventListener("abort", () => {
+                            clearTimeout(timer);
+                            reject(options.signal.reason);
+                        }, { once: true });
                     }),
             }),
         /超时（10 ms）/u,
