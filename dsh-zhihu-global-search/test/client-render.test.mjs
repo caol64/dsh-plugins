@@ -48,7 +48,7 @@ function loadPlugin(source = SOURCE) {
 function mount({ source = SOURCE, localeId = "zh-CN" } = {}) {
     const registered = [];
     const locale = {
-        getSnapshot: () => ({ id: localeId, locales: [localeId], revision: 0 }),
+        getSnapshot: () => ({ active: localeId, locales: [localeId], revision: 0 }),
         subscribe: () => () => {},
         register: () => () => {},
     };

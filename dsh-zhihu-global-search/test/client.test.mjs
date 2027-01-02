@@ -30,7 +30,7 @@ const BOOT_TIMEOUT_MS = 200;
  */
 function realLocaleService(id) {
     return {
-        getSnapshot: () => ({ id, locales: [id], revision: 0 }),
+        getSnapshot: () => ({ active: id, locales: [id], revision: 0 }),
         subscribe: () => () => {},
         register: () => () => {},
     };

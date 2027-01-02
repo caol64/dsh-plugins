@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "墨探 · 网页正文提取",
-    "description": "把网页文章和本地 HTML 转成干净的 Markdown，抓取、正文提取与转换全程在本机完成，免费且不依赖第三方网页读取 API。墨探（mdcli）会自动去除导航、广告、脚本和页脚噪声，输出可直接交给 Agent 的正文；遇到 JavaScript 渲染或反爬页面时自动回退浏览器。mdcli 需单独安装，插件会在设置页自动探测。"
+    "description": "把网页文章和本地 HTML 转成干净的 Markdown，抓取、正文提取与转换全程在本机完成，免费且不依赖第三方网页读取 API。",
+    "detail": "README.md"
   }
 }

@@ -25,7 +25,7 @@ function fakeForm(snapshot) {
     };
 }
 
-function mount({ source = SOURCE, localeId = "zh-CN", snapshot } = {}) {
+function mount({ source = SOURCE, localeId = "zh", snapshot } = {}) {
     const registration = capturedRegistration(source);
     const instance = registration.factory((spec) => {
         if (spec === PLATFORM_SEEDS[0]) return React;
@@ -33,7 +33,7 @@ function mount({ source = SOURCE, localeId = "zh-CN", snapshot } = {}) {
     });
     const registered = [];
     const locale = {
-        getSnapshot: () => ({ id: localeId, locales: [localeId], revision: 0 }),
+        getSnapshot: () => ({ active: localeId, locales: [localeId], revision: 0 }),
         subscribe: () => () => {},
         register: () => () => {},
     };

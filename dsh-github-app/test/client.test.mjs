@@ -11,7 +11,7 @@ const SOURCE = readFileSync(path.join(ROOT, "client.js"), "utf8");
 function localeStub(id) {
     return {
         id,
-        getSnapshot: () => ({ id, locales: [id], revision: 0 }),
+        getSnapshot: () => ({ active: id, locales: [id], revision: 0 }),
         subscribe: () => () => {},
         register: () => () => {},
     };
@@ -58,7 +58,7 @@ test("the factory registers one plugins.bundle.config through the client context
     const registeredLocales = [];
     let localeId = "zh-CN";
     const locale = {
-        getSnapshot: () => ({ id: localeId, locales: [localeId], revision: 0 }),
+        getSnapshot: () => ({ active: localeId, locales: [localeId], revision: 0 }),
         subscribe: () => () => {},
         register: (ns, dicts) => {
             registeredLocales.push([ns, dicts]);
@@ -129,7 +129,7 @@ test("the factory registers one plugins.bundle.config through the client context
     assert.match(styleElements[0].textContent, /\.gha-field \{ display: flex; flex-direction: column; gap: 5px; \}/u);
     assert.equal(registeredLocales.length, 1);
     assert.equal(registeredLocales[0][0], "github-app");
-    assert.ok(registeredLocales[0][1]["zh-CN"]);
+    assert.ok(registeredLocales[0][1].zh);
     assert.ok(registeredLocales[0][1].en);
 });
 

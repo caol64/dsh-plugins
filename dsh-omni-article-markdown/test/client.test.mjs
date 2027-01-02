@@ -12,7 +12,7 @@ const MANIFEST = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"
 function localeStub(id) {
     return {
         id,
-        getSnapshot: () => ({ id, locales: [id], revision: 0 }),
+        getSnapshot: () => ({ active: id, locales: [id], revision: 0 }),
         subscribe: () => () => {},
         register: () => () => {},
     };
@@ -64,7 +64,7 @@ test("the factory registers one plugins.bundle.config through the client context
     const formRequests = [];
     const registeredLocales = [];
     const locale = {
-        getSnapshot: () => ({ id: "zh-CN", locales: ["zh-CN"], revision: 0 }),
+        getSnapshot: () => ({ active: "zh", locales: ["zh"], revision: 0 }),
         subscribe: () => () => {},
         register: (ns, dicts) => {
             registeredLocales.push([ns, dicts]);
@@ -131,7 +131,7 @@ test("the factory registers one plugins.bundle.config through the client context
     assert.equal(/max-width:\s*680px/u.test(styleElements[0].textContent), false);
     assert.equal(registeredLocales.length, 1);
     assert.equal(registeredLocales[0][0], "omni-article-markdown");
-    assert.ok(registeredLocales[0][1]["zh-CN"]);
+    assert.ok(registeredLocales[0][1].zh);
     assert.ok(registeredLocales[0][1].en);
 });
 
@@ -142,7 +142,7 @@ test("the page waits for the settings namespace and the plugin detail slot", () 
     const watched = [];
     const pendingSlots = [];
     let registerPage;
-    const locale = localeStub("zh-CN");
+    const locale = localeStub("zh");
     const previousDocument = globalThis.document;
     globalThis.document = {
         createElement: () => ({ textContent: "", remove() {} }),
@@ -184,7 +184,7 @@ test("the registered entry returns an element tree rather than a function", () =
     const registration = capturedRegistration(SOURCE);
     const instance = registration.factory(seedRequire(PLATFORM_SEEDS));
     const registered = [];
-    const locale = localeStub("zh-CN");
+    const locale = localeStub("zh");
     instance.apply({
         locale,
         effect: (fn) => fn(),

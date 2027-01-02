@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Omni article markdown",
-    "description": "Convert web articles and local HTML into clean Markdown entirely on your machine — free and private, with no third-party API and no per-call fees. 墨探 (mdcli) fetches the page, strips navigation, ads, scripts, and footers, and returns ready-to-read Markdown; JavaScript-rendered and anti-bot pages fall back to a browser automatically. mdcli is installed separately and is detected from the plugin's settings page."
+    "description": "Convert web articles and local HTML into clean Markdown entirely on your machine — free and private, with no third-party API and no per-call fees.",
+    "detail": "README.en.md"
   }
 }

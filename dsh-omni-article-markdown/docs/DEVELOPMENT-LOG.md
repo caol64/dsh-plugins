@@ -1,7 +1,7 @@
 # 开发复盘：把 omni-article-markdown skill 做成 DSH 插件
 
 > 记录时间：2026-11-18；2026-12-30 按上游 MCP Server 接口重构，并新增插件详情页配置页（随后迁移到 native Config 表单；再移除 mdcli 自动安装，改为配置页自动探测）
-> 插件版本：0.5.1（`@yz-tech/dsh-omni-article-markdown`）
+> 插件版本：0.5.2（`@yz-tech/dsh-omni-article-markdown`）
 > 运行环境：DSH 0.3.0 / 0.4.0-rc.1 · Node 24.14.1 · pnpm 10.33.0 · mdcli 0.2.4+
 
 ---
@@ -376,3 +376,9 @@ diff -r ~/.dsh/profiles/web/node_modules/dsh-omni-article-markdown . \
 
 - 优化 `locale/en.json` 与 `locale/zh.json` 的标题和描述：英文移除面向模型的抓取/回退指令，中文移除突兀的 `fetch_api` 引用。
 - 两个语言版本统一说明本地免费转换、正文去噪、浏览器回退，以及 mdcli 需单独安装并可在设置页自动探测。
+
+## 11. v0.5.2 语言切换修复（2027-01-02）
+
+- 修正 Client locale 读取：DSH 0.3/0.4 的 `LocaleSnapshot` 使用 `active`，不再读取不存在的 `id`；同时同步修复 `dsh-zhihu-global-search` 与 `dsh-github-app` 的同类问题。
+- locale 字典注册键改为 DSH 基线 `zh`/`en`，配置页在浏览器切换英文后显示英文文案。
+- 在 `locale/en.json` 与 `locale/zh.json` 声明 `meta.detail`，让插件详情页分别加载 `README.en.md` 与 `README.md`。

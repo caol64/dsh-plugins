@@ -35,7 +35,7 @@ function mount({ source = SOURCE, localeId = "zh-CN", snapshot } = {}) {
     });
     const registered = [];
     const locale = {
-        getSnapshot: () => ({ id: localeId, locales: [localeId], revision: 0 }),
+        getSnapshot: () => ({ active: localeId, locales: [localeId], revision: 0 }),
         subscribe: () => () => {},
         register: () => () => {},
     };

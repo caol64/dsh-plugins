@@ -108,7 +108,7 @@ window.__ModuleLoader__.load({
         }
 
         function activeLocaleId(snapshot) {
-            const id = snapshot?.id;
+            const id = snapshot?.active ?? snapshot?.id;
             return typeof id === "string" && id !== "" ? id : "zh-CN";
         }
 
@@ -611,7 +611,7 @@ window.__ModuleLoader__.load({
             }
         }
 
-        const DICTS = { "zh-CN": TEXT["zh-CN"], en: TEXT.en };
+        const DICTS = { zh: TEXT["zh-CN"], en: TEXT.en };
 
         return {
             inject: ["slots", "locale", "configForms"],

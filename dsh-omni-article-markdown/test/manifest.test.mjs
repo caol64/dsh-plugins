@@ -78,7 +78,8 @@ test("display metadata ships as exported locale JSON with an icon", async () => 
         const { meta } = JSON.parse(raw);
         assert.ok(meta?.title?.trim(), `${language}.json needs meta.title`);
         assert.ok(meta?.description?.trim(), `${language}.json needs meta.description`);
-        assert.equal(meta.detail, undefined, "no detail document is declared, so the README stays the fallback");
+        assert.equal(meta.detail, language === "en" ? "README.en.md" : "README.md");
+        assert.ok(manifest.files.includes(meta.detail), `README detail must ship: ${meta.detail}`);
     }
 
     const zh = JSON.parse(await readFile(new URL("locale/zh.json", root), "utf8"));

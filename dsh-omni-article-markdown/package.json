@@ -1,6 +1,6 @@
 {
   "name": "@yz-tech/dsh-omni-article-markdown",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "DeepSeek Harness plugin exposing the 墨探/mdcli article-to-Markdown converter as a native md_article tool.",
   "type": "module",
   "main": "index.mjs",
