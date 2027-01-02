@@ -1,6 +1,14 @@
 # @yz-tech/dsh-omni-article-markdown
 
+[English](README.en.md) | 简体中文
+
 将网页文章或本地 HTML 转成 Markdown 的 DSH 插件，提供唯一工具 `md_article`。插件调用本机的 [墨探 `mdcli`](https://github.com/caol64/omni-article-markdown)，不启动常驻 MCP 进程。
+
+## 为什么 Agent 需要墨探
+
+Agent 用 `curl` 之类的纯本地工具抓取网页时，拿到的是混杂着 HTML 标签、广告、脚本和样式噪声的原始内容，难以直接使用；而 `web_fetch` 这类客户端内置抓取工具往往依赖云端，并按调用次数或数据量计费。
+
+墨探恰好补上这一环：抓取、正文提取与 Markdown 转换全部在本机完成，纯本地运行、免费，输出的干净 Markdown 可以直接交给 Agent。同时，它也适合大规模批量抓取，不会产生额外费用。
 
 ## 安装与卸载
 

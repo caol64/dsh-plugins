@@ -13,6 +13,13 @@ test("the package and bundle use the scoped npm identity", () => {
     assert.ok(patch.includes('name: "@yz-tech/dsh-omni-article-markdown"'), "the scoped package must resolve its bundle row");
 });
 
+test("the English README ships with the package", async () => {
+    assert.ok(manifest.files.includes("README.en.md"));
+    const english = await readFile(new URL("README.en.md", root), "utf8");
+    assert.match(english, /^# @yz-tech\/dsh-omni-article-markdown/mu);
+    assert.ok(english.includes("md_article"));
+});
+
 /**
  * Mirror of dsh's `unmetRequirements` (app-boot): an own `engines.dsh` range
  * decides alone; otherwise every `@deepseek-ai/dsh*` peer must match. Plain
