@@ -6,7 +6,7 @@
 |---|---|---|
 | [Release · GitHub App](.github/workflows/release-github-app.yml) | `dsh-github-app` | `dsh-github-app-v0.2.0` |
 | [Release · Zhihu Global Search](.github/workflows/release-zhihu.yml) | `dsh-zhihu-global-search` | `dsh-zhihu-global-search-v0.2.0` |
-| [Release · Omni Article Markdown](.github/workflows/release-omni.yml) | `@yz-tech/dsh-omni-article-markdown`（目录 `dsh-omni-article-markdown`） | `dsh-omni-article-markdown-v0.5.0` |
+| [Release · Omni Article Markdown](.github/workflows/release-omni.yml) | `@yz-tech/dsh-omni-article-markdown`（目录 `dsh-omni-article-markdown`） | `dsh-omni-article-markdown-v0.5.1` |
 
 ## 准备版本
 

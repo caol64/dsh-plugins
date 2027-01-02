@@ -1,7 +1,7 @@
 # 开发复盘：把 omni-article-markdown skill 做成 DSH 插件
 
 > 记录时间：2026-11-18；2026-12-30 按上游 MCP Server 接口重构，并新增插件详情页配置页（随后迁移到 native Config 表单；再移除 mdcli 自动安装，改为配置页自动探测）
-> 插件版本：0.5.0（`@yz-tech/dsh-omni-article-markdown`）
+> 插件版本：0.5.1（`@yz-tech/dsh-omni-article-markdown`）
 > 运行环境：DSH 0.3.0 / 0.4.0-rc.1 · Node 24.14.1 · pnpm 10.33.0 · mdcli 0.2.4+
 
 ---
@@ -371,3 +371,8 @@ diff -r ~/.dsh/profiles/web/node_modules/dsh-omni-article-markdown . \
 - bundle patch 的 `name`、Client 注册 id 和 `plugins.bundle.config` key 同步改为新包名；配置行 id `omni-article-markdown`、locale namespace 和只读探测路由保持不变，避免现有配置和页面行为回归。
 - Release Tag 继续使用目录名 `dsh-omni-article-markdown-v<版本>`；scoped 包的实际 tarball 文件名为 `yz-tech-dsh-omni-article-markdown-<版本>.tgz`。`release-omni.yml` 通过 `_release.yml` 的 `publish_npm` 任务使用 GitHub Actions OIDC Trusted Publishing 发布 npm 包；调用方和 npm job 都授予 `id-token: write`，不保存 npm token。由于 npm 只能为已存在的包配置 Trusted Publisher，首次发布需要先完成一次存在性引导，再在 npm 包设置中绑定 `release-omni.yml`。
 - README 增加 scoped 包名安装、旧包名卸载和 npm/GitHub Release 安装说明；`.github/workflows/ci.yml` 与发布校验脚本接受 `@scope/<目录名>` 形式的包名。
+
+## 10. v0.5.1 元数据文案优化（2027-01-02）
+
+- 优化 `locale/en.json` 与 `locale/zh.json` 的标题和描述：英文移除面向模型的抓取/回退指令，中文移除突兀的 `fetch_api` 引用。
+- 两个语言版本统一说明本地免费转换、正文去噪、浏览器回退，以及 mdcli 需单独安装并可在设置页自动探测。
